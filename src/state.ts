@@ -1,6 +1,7 @@
 import type { HistoryEntry } from "./config";
 
 export const STATE_KEY = "state";
+export const STATE_BACKUP_KEY = "state:bak";
 export const HEARTBEAT_KEY = "heartbeat";
 
 /**
@@ -57,7 +58,15 @@ export async function loadState(kv: KVNamespace, legacy?: unknown): Promise<Runt
   if (raw) {
     const parsed = parseState(raw);
     if (parsed) return parsed;
-    console.error("state invalido no KV; reiniciando estado");
+    console.error("state invalido no KV; tentando backup");
+    const backup = await kv.get(STATE_BACKUP_KEY);
+    if (backup) {
+      const fromBackup = parseState(backup);
+      if (fromBackup) {
+        console.warn("state restaurado a partir de state:bak");
+        return fromBackup;
+      }
+    }
   }
 
   const state = defaultState();
@@ -90,5 +99,7 @@ export async function loadState(kv: KVNamespace, legacy?: unknown): Promise<Runt
 }
 
 export async function saveState(kv: KVNamespace, state: RuntimeState): Promise<void> {
+  const previous = await kv.get(STATE_KEY);
+  if (previous && parseState(previous)) await kv.put(STATE_BACKUP_KEY, previous);
   await kv.put(STATE_KEY, JSON.stringify(state));
 }
