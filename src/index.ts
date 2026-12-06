@@ -1,6 +1,6 @@
 import { loadConfig, saveConfig, defaultConfig, type Config } from "./config";
 import { tgSend } from "./telegram";
-import { runHourly, runDaily, formatPrice } from "./jobs";
+import { runHourly, runDaily, formatPrice, historyVariation } from "./jobs";
 import { loadState } from "./state";
 import { SUPPORTED_FIAT, SUPPORTED_CRYPTO, isSupportedPair, getPrice, normalizePair } from "./rates";
 import { fetchWeather } from "./weather";
@@ -159,7 +159,24 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     const simNao = (b: boolean) => (b ? "sim" : "nao");
     const muted = cfg.mutedUntil && Date.now() < cfg.mutedUntil ? new Date(cfg.mutedUntil).toISOString() : "nao";
     await reply(
-      `Pausado: ${simNao(cfg.paused)}\nFuso: ${cfg.timezone}\nDias uteis: ${simNao(cfg.weekdaysOnly)}\nChuva: ${simNao(cfg.rainEnabled)}\nTempestade: ${simNao(cfg.stormEnabled)}\nChuva forte: ${simNao(cfg.heavyRainEnabled)}\nVento: ${simNao(cfg.windEnabled)} (>=${cfg.windThreshold} km/h)\nMute ate: ${muted}\nResumo diario: ${simNao(cfg.dailySummaryEnabled)} (${cfg.dailySummaryHour}h)\nSilencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"}\nCooldown: ${cfg.cooldownHours}h\nRegiao: ${cfg.region ? cfg.region.lat + "," + cfg.region.lon : "-"}\nLimiares: ${Object.keys(cfg.thresholds).join(", ") || "-"}\nAssinaturas: ${cfg.subs.length}\nContas: ${cfg.bills.length}`,
+      [
+        "📊 Estado",
+        `Pausado: ${simNao(cfg.paused)} | Mute ate: ${muted}`,
+        `Fuso: ${cfg.timezone} | Dias uteis: ${simNao(cfg.weekdaysOnly)}`,
+        `Silencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"} | Cooldown: ${cfg.cooldownHours}h`,
+        "",
+        "🌦 Clima",
+        `Chuva: ${simNao(cfg.rainEnabled)} | Tempestade: ${simNao(cfg.stormEnabled)} | Chuva forte: ${simNao(cfg.heavyRainEnabled)}`,
+        `Vento: ${simNao(cfg.windEnabled)} (>=${cfg.windThreshold} km/h)`,
+        `Regiao: ${cfg.region ? cfg.region.lat + "," + cfg.region.lon : "-"}`,
+        "",
+        "💱 Alertas",
+        Object.keys(cfg.thresholds).join(", ") || "-",
+        "",
+        "📅 Lembretes",
+        `Assinaturas: ${cfg.subs.length} | Contas: ${cfg.bills.length}`,
+        `Resumo diario: ${simNao(cfg.dailySummaryEnabled)} (${cfg.dailySummaryHour}h)`,
+      ].join("\n"),
     );
     return;
   }
@@ -290,8 +307,10 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     if (!price) {
       await reply(`Nao foi possivel obter cotacao de ${pair.toUpperCase()} (fonte indisponivel e sem cache).`);
     } else {
-      const note = price.stale ? " (defasado)" : "";
-      await reply(`${pair.toUpperCase()}: ${formatPrice(price.value)}${note}`);
+      const state = await loadState(env.CONFIG, cfg);
+      const change = historyVariation(state.history[pair]);
+      const note = [change, price.stale ? "defasado" : null].filter(Boolean).join(", ");
+      await reply(`${pair.toUpperCase()}: ${formatPrice(price.value)}${note ? ` (${note})` : ""}`);
     }
     return;
   }

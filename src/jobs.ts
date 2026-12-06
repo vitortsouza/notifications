@@ -25,6 +25,21 @@ export function formatPrice(value: number): string {
   return new Intl.NumberFormat("pt-BR", { maximumFractionDigits: digits }).format(value);
 }
 
+/** Variacao percentual na janela recente do historico (ex.: "+1.2% 7d"). */
+export function historyVariation(
+  history: { date: string; value: number }[] | undefined,
+  days = 7,
+): string | null {
+  if (!history || history.length < 2) return null;
+  const window = history.slice(-(days + 1));
+  const first = window[0];
+  const last = window[window.length - 1];
+  if (!first.value) return null;
+  const pct = ((last.value - first.value) / first.value) * 100;
+  const span = window.length - 1;
+  return `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% ${span}d`;
+}
+
 function staleNote(ts: number, timezone: string): string {
   const when = new Intl.DateTimeFormat("pt-BR", {
     timeZone: timezone,
@@ -182,7 +197,14 @@ export async function runDaily(env: Env): Promise<void> {
   const quoteLines = pairs
     .map((pair, i) => ({ pair, price: quotes[i] }))
     .filter((q) => q.price !== null)
-    .map((q) => `💱 ${q.pair}: ${formatPrice(q.price!.value)}${q.price!.stale ? " (defasado)" : ""}`);
+    .map((q) => {
+      const change = historyVariation(state.history[q.pair]);
+      const suffix = [
+        change,
+        q.price!.stale ? "defasado" : null,
+      ].filter(Boolean).join(", ");
+      return `💱 ${q.pair}: ${formatPrice(q.price!.value)}${suffix ? ` (${suffix})` : ""}`;
+    });
   if (quoteLines.length) {
     lines.push("");
     lines.push("Cotacoes do dia:");
