@@ -5,6 +5,10 @@ compatibility_date = "2026-12-05"
 [triggers]
 crons = ["0 * * * *"]
 
+[observability]
+enabled = true
+head_sampling_rate = 1
+
 [[kv_namespaces]]
 binding = "CONFIG"
 id = "1bd00b96cbd34097ab475374abd4e7de"

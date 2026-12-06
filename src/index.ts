@@ -9,6 +9,13 @@ import type { Env } from "./types";
 
 export { Env };
 
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  });
+}
+
 /** Comparação em tempo constante para evitar timing attacks no secret do webhook. */
 function safeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
@@ -20,7 +27,25 @@ function safeEqual(a: string, b: string): boolean {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/health") return new Response("ok");
+    if (url.pathname === "/health") {
+      try {
+        const heartbeat = await env.CONFIG.get("heartbeat");
+        const ts = heartbeat ? Number(heartbeat) : 0;
+        if (!ts || Number.isNaN(ts)) {
+          // Primeiro deploy ainda sem execução de cron: não alarmar.
+          return json({ status: "unknown", heartbeatAgeMinutes: null });
+        }
+        const age = Math.round((Date.now() - ts) / 60000);
+        const stale = age > 120;
+        return json(
+          { status: stale ? "stale" : "ok", heartbeatAgeMinutes: age },
+          stale ? 503 : 200,
+        );
+      } catch (e) {
+        console.error("health check falhou", e);
+        return json({ status: "error" }, 503);
+      }
+    }
     if (url.pathname === "/webhook") {
       if (request.method !== "POST") {
         return new Response("method not allowed", { status: 405 });
@@ -61,6 +86,11 @@ export default {
           await runDaily(env);
         } catch (e) {
           console.error("runDaily failed", e);
+        }
+        try {
+          await env.CONFIG.put("heartbeat", String(Date.now()));
+        } catch (e) {
+          console.error("falha ao gravar heartbeat", e);
         }
       })(),
     );
