@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-06 (3) — Silêncio por tipo, logs e operação
+
+- Logs estruturados em JSON (`src/log.ts`) com `level`, `event`, `ts` e campos
+  (`pair`, `status`, `url`, `error`), filtráveis no Workers Logs.
+- Mute por tipo de alerta: `/mute [all|rates|weather|reminders] [duracao]` e
+  `/unmute [escopo]` (campos `muteRatesUntil`, `muteWeatherUntil`,
+  `muteRemindersUntil`).
+- `/quote` registra o par consultado no histórico, independente de ter threshold.
+- `/export csv` exporta o histórico de cotações.
+- `scripts/deploy.sh`: deploy idempotente (sync, typecheck, testes, deploy,
+  secret/webhook opcionais e health check).
+- `/status` mostra o mute de cada categoria.
+
 ## 2026-12-06 (2) — Intradiário, teclados e ajustes de operação
 
 - Câmbio fiat passa a usar Coinbase (intraday) como fonte primária, com

@@ -70,7 +70,8 @@ npm run typecheck
 
 - `/start` registra o chat.
 - `/help`, `/status`, `/pause`, `/resume`
-- `/mute [duracao]` / `/unmute` — silencia notificações (ex.: `/mute 2h`, `/mute 30m`).
+- `/mute [all|rates|weather|reminders] [duracao]` / `/unmute [escopo]` — silencia
+  tudo ou por tipo (ex.: `/mute clima 30m`, `/mute 2h`).
 - `/region <lat>,<lon>` — região para clima.
 - `/alert <PAR> up <v...>` / `down <v...>` / `clear` / `list` (ex.: `/alert USD/BRL up 6.00`, `/alert BTC/USD up 70000`).
 - `/currencies` — moedas fiat e criptos suportados.
@@ -86,6 +87,7 @@ npm run typecheck
 - `/quiet on [inicio] [fim]` / `off` — horário de silêncio (ex.: `/quiet on 22 7`).
 - `/cooldown <horas>` — intervalo mínimo entre alertas do mesmo par (0 desativa).
 - `/export` — envia a configuração em JSON (para backup).
+- `/export csv` — envia o histórico de cotações em CSV.
 - `/restore <json>` — restaura a configuração a partir do JSON do `/export` (não troca o dono).
 - `/notify` — teste.
 
@@ -187,6 +189,15 @@ Campos de `config`:
 
 Deploy via WSL (evitar `/mnt/c` lento):
 ```bash
+# script idempotente (sync + typecheck + testes + deploy + health)
+./scripts/deploy.sh
+# opcional: também gravar o secret do webhook e registrá-lo
+WORKER_URL=https://notifications.sky-rel-9ae.workers.dev \
+TELEGRAM_BOT_TOKEN=... WEBHOOK_SECRET=... ./scripts/deploy.sh --webhook
+```
+
+Manual:
+```bash
 # sync código para WSL (segredos em ~/.notif-webhook-secret ficam fora)
 rsync -a --delete --exclude=node_modules --exclude=.wrangler --exclude=.git \
   /mnt/c/Scripts/notifications/ /home/vitor/notif/
@@ -229,7 +240,8 @@ curl -s https://notifications.sky-rel-9ae.workers.dev/health
 Itens do backlog original aplicados: heartbeat/health, observabilidade, separação
 de estado, fallback/cache, testes/CI, quiet hours, cooldown configurável, retorno ao
 normal, formatação adaptativa, `/export`/`/restore` sanitizado, teclados inline,
-confirmação de remoções, câmbio fiat intraday (Coinbase) e backup do estado.
+confirmação de remoções, câmbio fiat intraday (Coinbase), backup do estado, logs
+estruturados (JSON), mute por tipo de alerta, histórico via `/quote` e export CSV.
 O que permanece:
 
 ### Curto prazo
@@ -238,24 +250,18 @@ O que permanece:
    `config`/`state` reduz o problema, mas não elimina lost updates em acessos
    concorrentes ao mesmo objeto.
 2. **Registry de comandos** — `handleUpdate` ainda é uma cadeia de `if`; extrair
-   para mapa `command -> handler`.
-3. **Logs estruturados** — `[observability]` está ligado, mas os logs seguem
-   texto livre; padronizar campos (`command`, `pair`, `duration`, `chatId`
-   mascarado).
-4. **Alerta ativo de cron parado** — `/health` detecta staleness, mas nada avisa o
+   para mapa `command -> handler` (refactor de manutenção, sem ganho funcional).
+3. **Alerta ativo de cron parado** — `/health` detecta staleness, mas nada avisa o
    dono. Ação externa: apontar UptimeRobot/BetterStack para
    `https://notifications.sky-rel-9ae.workers.dev/health` (alerta com HTTP 503).
 
 ### Evolução
 
-5. **Multi-chat / allowlist** com config por chat (`cfg:{chatId}`).
-6. **Mute por tipo de alerta** e quiet hours por categoria.
-7. **Histórico independente de threshold** — registrar histórico de qualquer par
-   consultado via `/quote`.
-8. **UI de clima configurável** (temperatura, UV, qualidade do ar, probabilidade
-   de chuva), portfólio cripto e exportação CSV/JSON do histórico.
-9. **Deploy idempotente** — script único (KV create, secrets, webhook, deploy) e
-   uso de `wrangler versions`/`rollback`.
+4. **Multi-chat / allowlist** com config por chat (`cfg:{chatId}`).
+5. **UI de clima configurável** (temperatura, UV, qualidade do ar, probabilidade
+   de chuva) e portfólio cripto.
+6. **Deploy com versionamento** — `scripts/deploy.sh` já é idempotente; falta
+   integrar `wrangler versions`/`rollback` no fluxo.
 
 ## Observações
 
