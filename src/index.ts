@@ -8,11 +8,31 @@ import type { Env } from "./types";
 
 export { Env };
 
+/** Comparação em tempo constante para evitar timing attacks no secret do webhook. */
+function safeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/health") return new Response("ok");
-    if (url.pathname === "/webhook" && request.method === "POST") {
+    if (url.pathname === "/webhook") {
+      if (request.method !== "POST") {
+        return new Response("method not allowed", { status: 405 });
+      }
+      if (env.TELEGRAM_WEBHOOK_SECRET) {
+        const received = request.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "";
+        if (!safeEqual(received, env.TELEGRAM_WEBHOOK_SECRET)) {
+          console.warn("webhook rejected: invalid secret token");
+          return new Response("forbidden", { status: 403 });
+        }
+      } else {
+        console.warn("TELEGRAM_WEBHOOK_SECRET ausente: webhook aceita qualquer origem");
+      }
       let update: any = null;
       try {
         update = await request.json();
@@ -56,19 +76,25 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
   const cfg = await loadConfig(env.CONFIG);
 
   const cmd = text.split(/\s+/)[0].toLowerCase().split("@")[0];
+  const token = env.TELEGRAM_BOT_TOKEN;
 
-  if (cmd === "/start") {
+  // Sem dono configurado: apenas /start registra o chat; nada mais é aceito.
+  if (!cfg.chatId) {
+    if (cmd !== "/start") return;
     cfg.chatId = chatId;
     await saveConfig(env.CONFIG, cfg);
-    await tgSend(env.TELEGRAM_BOT_TOKEN, chatId, "Ola! Bot de alertas ativo. Use /help.");
+    await tgSend(token, chatId, "Ola! Bot de alertas ativo. Use /help.");
     return;
   }
-  if (cfg.chatId && cfg.chatId !== chatId) {
+  if (cfg.chatId !== chatId) {
     console.log("ignored update from non-owner chat", chatId, "owner", cfg.chatId);
     return;
   }
+  if (cmd === "/start") {
+    await tgSend(token, chatId, "Bot ja configurado para este chat. Use /help.");
+    return;
+  }
 
-  const token = env.TELEGRAM_BOT_TOKEN;
   const reply = (t: string) => tgSend(token, chatId, t);
 
   if (cmd === "/help") {
