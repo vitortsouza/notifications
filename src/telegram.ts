@@ -18,6 +18,8 @@ export function chunkText(text: string, limit = MAX_MESSAGE_LENGTH): string[] {
   return chunks;
 }
 
+export type InlineKeyboard = { text: string; callback_data: string }[][];
+
 function retryAfterSeconds(body: string): number | null {
   try {
     const parsed = JSON.parse(body) as { parameters?: { retry_after?: number } };
@@ -28,14 +30,21 @@ function retryAfterSeconds(body: string): number | null {
   }
 }
 
-async function sendOnce(token: string, chatId: number, text: string): Promise<boolean> {
+async function sendOnce(
+  token: string,
+  chatId: number,
+  text: string,
+  replyMarkup?: unknown,
+): Promise<boolean> {
   const url = `https://api.telegram.org/bot${token}/sendMessage`;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     try {
+      const payload: Record<string, unknown> = { chat_id: chatId, text };
+      if (replyMarkup) payload.reply_markup = replyMarkup;
       const res = await fetchWithTimeout(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: chatId, text }),
+        body: JSON.stringify(payload),
       });
       if (res.ok) return true;
 
@@ -67,6 +76,53 @@ export async function tgSend(token: string, chatId: number, text: string): Promi
     if (!(await sendOnce(token, chatId, chunk))) allOk = false;
   }
   return allOk;
+}
+
+export async function tgSendKeyboard(
+  token: string,
+  chatId: number,
+  text: string,
+  keyboard: InlineKeyboard,
+): Promise<boolean> {
+  return sendOnce(token, chatId, text, { inline_keyboard: keyboard });
+}
+
+export async function tgEditMessage(
+  token: string,
+  chatId: number,
+  messageId: number,
+  text: string,
+  keyboard?: InlineKeyboard,
+): Promise<boolean> {
+  try {
+    const payload: Record<string, unknown> = { chat_id: chatId, message_id: messageId, text };
+    if (keyboard) payload.reply_markup = { inline_keyboard: keyboard };
+    const res = await fetchWithTimeout(`https://api.telegram.org/bot${token}/editMessageText`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      console.error("tgEditMessage failed", res.status, (await res.text().catch(() => "")).slice(0, 200));
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.error("tgEditMessage exception", e);
+    return false;
+  }
+}
+
+export async function tgAnswerCallback(token: string, callbackQueryId: string, text?: string): Promise<void> {
+  try {
+    await fetchWithTimeout(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ callback_query_id: callbackQueryId, text }),
+    });
+  } catch (e) {
+    console.error("tgAnswerCallback exception", e);
+  }
 }
 
 export async function tgSetWebhook(token: string, url: string): Promise<any> {

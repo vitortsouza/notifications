@@ -1,5 +1,5 @@
-import { loadConfig, saveConfig, sanitizeConfig } from "./config";
-import { tgSend } from "./telegram";
+import { loadConfig, saveConfig, sanitizeConfig, type Config } from "./config";
+import { tgSend, tgSendKeyboard, tgEditMessage, tgAnswerCallback, type InlineKeyboard } from "./telegram";
 import { runHourly, runDaily, formatPrice, historyVariation } from "./jobs";
 import { loadState } from "./state";
 import { SUPPORTED_FIAT, SUPPORTED_CRYPTO, isSupportedPair, getPrice, normalizePair } from "./rates";
@@ -14,6 +14,32 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { "content-type": "application/json; charset=utf-8" },
   });
+}
+
+function toggleKeyboard(cfg: Config): InlineKeyboard {
+  const mark = (on: boolean) => (on ? "✅" : "⬜");
+  return [
+    [{ text: cfg.paused ? "▶️ Retomar" : "⏸ Pausar", callback_data: cfg.paused ? "cb:resume" : "cb:pause" }],
+    [
+      { text: `${mark(cfg.rainEnabled)} Chuva`, callback_data: "cb:rain" },
+      { text: `${mark(cfg.stormEnabled)} Tempestade`, callback_data: "cb:storm" },
+    ],
+    [
+      { text: `${mark(cfg.heavyRainEnabled)} Chuva forte`, callback_data: "cb:heavy" },
+      { text: `${mark(cfg.windEnabled)} Vento`, callback_data: "cb:wind" },
+    ],
+    [{ text: `${mark(cfg.dailySummaryEnabled)} Resumo diario`, callback_data: "cb:daily" }],
+  ];
+}
+
+function toggleText(cfg: Config): string {
+  return [
+    "⚙️ Ajustes rapidos",
+    `Pausado: ${cfg.paused ? "sim" : "nao"} | Dias uteis: ${cfg.weekdaysOnly ? "sim" : "nao"}`,
+    `Chuva: ${cfg.rainEnabled ? "on" : "off"} | Tempestade: ${cfg.stormEnabled ? "on" : "off"}`,
+    `Chuva forte: ${cfg.heavyRainEnabled ? "on" : "off"} | Vento: ${cfg.windEnabled ? "on" : "off"}`,
+    `Resumo diario: ${cfg.dailySummaryEnabled ? "on" : "off"} (${cfg.dailySummaryHour}h)`,
+  ].join("\n");
 }
 
 /** Comparação em tempo constante para evitar timing attacks no secret do webhook. */
@@ -98,6 +124,10 @@ export default {
 };
 
 async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
+  if (update.callback_query) {
+    await handleCallback(update.callback_query, env);
+    return;
+  }
   const msg = update?.message;
   if (!msg) return;
   const chatId = msg.chat?.id;
@@ -133,6 +163,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
       [
         "Comandos:",
         "/status - estado atual",
+        "/toggles - botoes para pausar/alternar alertas",
         "/pause /resume",
         "/mute [duracao] /unmute - silenciar (ex.: /mute 2h, /mute 30m)",
         "/region <lat>,<lon> - regiao para clima",
@@ -153,6 +184,10 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         "/notify - teste",
       ].join("\n"),
     );
+    return;
+  }
+  if (cmd === "/toggles") {
+    await tgSendKeyboard(token, chatId, toggleText(cfg), toggleKeyboard(cfg));
     return;
   }
   if (cmd === "/status") {
@@ -357,9 +392,19 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     const th = cfg.thresholds[key] ?? { up: [], down: [] };
     const mode = toks[2];
     if (mode === "clear") {
-      delete cfg.thresholds[key];
-      await saveConfig(env.CONFIG, cfg);
-      await reply(`Thresholds de ${key} removidos.`);
+      if (!cfg.thresholds[key]) {
+        await reply(`Nenhum threshold configurado para ${key}.`);
+        return;
+      }
+      await tgSendKeyboard(
+        token,
+        chatId,
+        `Remover os thresholds de ${key}?`,
+        [[
+          { text: "✅ Confirmar", callback_data: `confirm:alertclear:${key}` },
+          { text: "❌ Cancelar", callback_data: "cb:cancel" },
+        ]],
+      );
       return;
     }
     if (mode !== "up" && mode !== "down") {
@@ -462,9 +507,20 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         await reply("Uso: /bill remove <nome>");
         return;
       }
-      cfg.bills = cfg.bills.filter((b) => b.name !== name);
-      await saveConfig(env.CONFIG, cfg);
-      await reply(`Conta removida: ${name}`);
+      const index = cfg.bills.findIndex((b) => b.name === name);
+      if (index < 0) {
+        await reply(`Conta nao encontrada: ${name}`);
+        return;
+      }
+      await tgSendKeyboard(
+        token,
+        chatId,
+        `Remover a conta "${name}"?`,
+        [[
+          { text: "✅ Confirmar", callback_data: `confirm:billremove:${index}` },
+          { text: "❌ Cancelar", callback_data: "cb:cancel" },
+        ]],
+      );
       return;
     }
     if (subcmd === "list") {
@@ -578,4 +634,72 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     return;
   }
   await reply("Comando nao reconhecido. /help");
+}
+
+async function handleCallback(
+  cq: NonNullable<TelegramUpdate["callback_query"]>,
+  env: Env,
+): Promise<void> {
+  const chatId = cq.message?.chat?.id;
+  const messageId = cq.message?.message_id;
+  const token = env.TELEGRAM_BOT_TOKEN;
+  if (!chatId || !messageId) return;
+
+  const cfg = await loadConfig(env.CONFIG);
+  if (!cfg.chatId || cfg.chatId !== chatId) {
+    await tgAnswerCallback(token, cq.id, "Nao autorizado");
+    return;
+  }
+
+  const data = cq.data ?? "";
+
+  if (data === "cb:cancel") {
+    await tgAnswerCallback(token, cq.id, "Cancelado");
+    await tgEditMessage(token, chatId, messageId, "Operacao cancelada.");
+    return;
+  }
+
+  if (data.startsWith("confirm:alertclear:")) {
+    const pair = data.slice("confirm:alertclear:".length);
+    delete cfg.thresholds[pair];
+    await saveConfig(env.CONFIG, cfg);
+    await tgAnswerCallback(token, cq.id, "Removido");
+    await tgEditMessage(token, chatId, messageId, `Thresholds de ${pair} removidos.`);
+    return;
+  }
+
+  if (data.startsWith("confirm:billremove:")) {
+    const index = Number(data.slice("confirm:billremove:".length));
+    const bill = Number.isInteger(index) ? cfg.bills[index] : undefined;
+    if (!bill) {
+      await tgAnswerCallback(token, cq.id, "Conta nao encontrada");
+      return;
+    }
+    cfg.bills.splice(index, 1);
+    await saveConfig(env.CONFIG, cfg);
+    await tgAnswerCallback(token, cq.id, "Conta removida");
+    await tgEditMessage(token, chatId, messageId, `Conta removida: ${bill.name}`);
+    return;
+  }
+
+  if (data === "cb:pause" || data === "cb:resume") {
+    cfg.paused = data === "cb:pause";
+  } else if (data === "cb:rain") {
+    cfg.rainEnabled = !cfg.rainEnabled;
+  } else if (data === "cb:storm") {
+    cfg.stormEnabled = !cfg.stormEnabled;
+  } else if (data === "cb:heavy") {
+    cfg.heavyRainEnabled = !cfg.heavyRainEnabled;
+  } else if (data === "cb:wind") {
+    cfg.windEnabled = !cfg.windEnabled;
+  } else if (data === "cb:daily") {
+    cfg.dailySummaryEnabled = !cfg.dailySummaryEnabled;
+  } else {
+    await tgAnswerCallback(token, cq.id);
+    return;
+  }
+
+  await saveConfig(env.CONFIG, cfg);
+  await tgAnswerCallback(token, cq.id, "Atualizado");
+  await tgEditMessage(token, chatId, messageId, toggleText(cfg), toggleKeyboard(cfg));
 }
