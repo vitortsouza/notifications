@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-06 (2) — Intradiário, teclados e ajustes de operação
+
+- Câmbio fiat passa a usar Coinbase (intraday) como fonte primária, com
+  Frankfurter e open.er-api.com como fallbacks.
+- `/cooldown <0-168>`: cooldown por par configurável (padrão 6h; 0 desativa).
+- `/toggles`: teclado inline para pausar/retomar e alternar chuva, tempestade,
+  chuva forte, vento e resumo diário.
+- `/alert <par> clear` e `/bill remove <nome>` pedem confirmação por botão.
+- `/status` reorganizado em blocos; variação de 7 dias no resumo diário e no
+  `/quote`.
+- Backup do estado em `state:bak`, com restauração automática.
+- `/restore` agora valida e sanitiza o JSON (tipos, horas, coordenadas, datas,
+  limiares) e nunca aceita `chatId` do payload.
+- Testes: 17 casos (4 arquivos).
+
 ## 2026-12-06 — Melhorias não críticas (itens 8–18 da auditoria)
 
 ### Estado e estabilidade

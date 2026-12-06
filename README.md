@@ -82,7 +82,9 @@ npm run typecheck
 - `/subs add <nome> <DD-MM-YY>` / `remove` / `list`
 - `/bill add <nome> <DD-MM-YY> [valor]` / `remove` / `list`
 - `/daily on [hora]` / `off` — resumo diário.
+- `/toggles` — botões inline para pausar/retomar e ligar/desligar alertas.
 - `/quiet on [inicio] [fim]` / `off` — horário de silêncio (ex.: `/quiet on 22 7`).
+- `/cooldown <horas>` — intervalo mínimo entre alertas do mesmo par (0 desativa).
 - `/export` — envia a configuração em JSON (para backup).
 - `/restore <json>` — restaura a configuração a partir do JSON do `/export` (não troca o dono).
 - `/notify` — teste.
@@ -115,8 +117,9 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
 
 ## APIs externas
 
-- Frankfurter (câmbio fiat, fixing diário): https://api.frankfurter.dev
-  - fallback: https://open.er-api.com
+- Coinbase (câmbio fiat intraday, sem chave): https://api.coinbase.com
+- Frankfurter (câmbio fiat, fixing diário — fallback): https://api.frankfurter.dev
+  - fallback final: https://open.er-api.com
 - CoinGecko (cripto, sem chave): https://api.coingecko.com
   - fallback (pares em USD): https://api.binance.com
 - Open-Meteo (clima, uso não-comercial): https://api.open-meteo.com
@@ -142,11 +145,17 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
 - **Estado separado da config** (`state`): histórico, último preço, cooldown e flags
   de dedup saem do objeto de configuração. Comandos gravam só `config`; o cron grava
   só `state`, reduzindo lost updates. Há migração automática dos campos legados.
-- **Fallback de cotações**: Frankfurter → open.er-api.com e CoinGecko → Binance
-  (pares em USD), com cache de 24h. Se as fontes caírem, o último valor é usado e a
-  mensagem avisa "(defasado)".
-- **Cooldown de 6h por par** (evita spam em oscilação) e aviso de retorno ao normal
+- **Fallback de cotações**: fiat com Coinbase (intraday) → Frankfurter → open.er-api.com;
+  cripto com CoinGecko → Binance (pares em USD), com cache de 24h. Se as fontes
+  caírem, o último valor é usado e a mensagem avisa "(defasado)".
+- **Cooldown configurável** (`/cooldown`, padrão 6h) e aviso de retorno ao normal
   quando o preço volta abaixo de um limiar `up` já alertado.
+- **Teclados inline** (`/toggles`) para pausar e alternar alertas, e confirmação
+  por botão em `/alert ... clear` e `/bill remove`.
+- **Backup do estado** em `state:bak` (além de `config:bak`), com restauração
+  automática se o JSON principal estiver inválido.
+- **`/restore` sanitizado**: valida tipos, horas, coordenadas, datas e limiares e
+  nunca permite trocar o `chatId` pelo payload.
 - **Heartbeat do cron** em `heartbeat`; `/health` retorna JSON com
   `status`/`heartbeatAgeMinutes` e HTTP 503 se o último pulso tem mais de 2h.
 - **Horário de silêncio** (`/quiet`): atualiza estado/preços mas não envia alertas.
@@ -162,7 +171,8 @@ Chaves:
   `lastNotified`)
 - `heartbeat` (timestamp ms da última execução do cron)
 - `price:<PAR>` (cache de cotação, TTL 24h)
-- `config:bak` (versão anterior da config) e `config:corrupt:<ts>` (diagnóstico)
+- `config:bak` (versão anterior da config), `state:bak` (versão anterior do estado)
+  e `config:corrupt:<ts>` (diagnóstico)
 
 Campos de `config`:
 - `chatId`, `paused`, `mutedUntil`, `timezone`, `weekdaysOnly`
@@ -216,37 +226,36 @@ curl -s https://notifications.sky-rel-9ae.workers.dev/health
 
 ## Melhorias pendentes (não críticas, não implementadas)
 
-Itens 8–13 do backlog original foram aplicados (heartbeat/health, observabilidade,
-separação de estado, fallback/cache, testes/CI, quiet hours, cooldown/retorno ao
-normal, formatação adaptativa, `/export`/`/restore`). O que permanece:
+Itens do backlog original aplicados: heartbeat/health, observabilidade, separação
+de estado, fallback/cache, testes/CI, quiet hours, cooldown configurável, retorno ao
+normal, formatação adaptativa, `/export`/`/restore` sanitizado, teclados inline,
+confirmação de remoções, câmbio fiat intraday (Coinbase) e backup do estado.
+O que permanece:
 
 ### Curto prazo
 
-1. **Atletamento de escrita atômica (Durable Object ou D1)** — a separação
+1. **Atomicidade de escrita (Durable Object ou D1)** — a separação
    `config`/`state` reduz o problema, mas não elimina lost updates em acessos
    concorrentes ao mesmo objeto.
 2. **Registry de comandos** — `handleUpdate` ainda é uma cadeia de `if`; extrair
-   para mapa `command -> handler` (o `TelegramUpdate` já está tipado).
+   para mapa `command -> handler`.
 3. **Logs estruturados** — `[observability]` está ligado, mas os logs seguem
    texto livre; padronizar campos (`command`, `pair`, `duration`, `chatId`
    mascarado).
 4. **Alerta ativo de cron parado** — `/health` detecta staleness, mas nada avisa o
-   dono; usar UptimeRobot/BetterStack no `/health` ou um segundo cron watchdog.
+   dono. Ação externa: apontar UptimeRobot/BetterStack para
+   `https://notifications.sky-rel-9ae.workers.dev/health` (alerta com HTTP 503).
 
 ### Evolução
 
 5. **Multi-chat / allowlist** com config por chat (`cfg:{chatId}`).
-6. **Teclados inline** para toggles, mute e confirmação de operações destrutivas
-   (`/alert clear`, `/bill remove`).
-7. **Mute por tipo de alerta** e quiet hours por categoria.
-8. **Histórico independente de threshold** — registrar histórico de qualquer par
+6. **Mute por tipo de alerta** e quiet hours por categoria.
+7. **Histórico independente de threshold** — registrar histórico de qualquer par
    consultado via `/quote`.
-9. **UI de clima configurável** (temperatura, UV, qualidade do ar, probabilidade
+8. **UI de clima configurável** (temperatura, UV, qualidade do ar, probabilidade
    de chuva), portfólio cripto e exportação CSV/JSON do histórico.
-10. **`/restore` com schema versionado** e validação campo a campo (hoje aceita
-    qualquer JSON objeto e mescla com os defaults).
-11. **Deploy idempotente** — script único (KV create, secrets, webhook, deploy) e
-    uso de `wrangler versions`/`rollback`.
+9. **Deploy idempotente** — script único (KV create, secrets, webhook, deploy) e
+   uso de `wrangler versions`/`rollback`.
 
 ## Observações
 
