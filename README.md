@@ -170,9 +170,15 @@ curl -s https://notifications.sky-rel-9ae.workers.dev/health
 - `/quote` falha: par precisa ter `/` ou moeda única suportada; verificar conectividade às APIs.
 - Cron não dispara localmente: usar `curl "http://localhost:8787/__scheduled?cron=0+*+*+*+*"`.
 - Wrangler lento no `/mnt/c`: usar cópia em `/home/vitor` (ver Manutenção).
+  Sintoma típico: `npx wrangler deploy`/`whoami` fica **pendurado sem saída** e o
+  processo aparece em estado `D` (I/O wait). Rode a partir de `/home/vitor/notif`
+  com `node node_modules/wrangler/bin/wrangler.js deploy`.
 - KV não atualiza: confirmar binding `CONFIG` no `wrangler.toml` e namespace ID.
 - Webhook retorna `403`: `TELEGRAM_WEBHOOK_SECRET` está definido mas o webhook foi
   registrado sem `secret_token` (ou com valor diferente). Refaça o `setWebhook`.
+- Deploy avisa que vai remover `TELEGRAM_WEBHOOK_SECRET`: o valor foi criado como
+  *var* no dashboard. Vars são sobrescritas pelo deploy; use
+  `wrangler secret put TELEGRAM_WEBHOOK_SECRET` (secrets não são removidos no deploy).
 - `/start` não responde a um segundo chat: comportamento esperado (single-owner).
 - Config "resetou": verificar log `config invalida no KV`; a versão anterior está
   em `config:bak` e a corrompida em `config:corrupt:*`.
