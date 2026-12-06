@@ -66,7 +66,13 @@ export async function fetchPrice(pair: string): Promise<number | null> {
     return null;
   }
 
-  // fiat via Frankfurter (primario) e open.er-api.com (fallback)
+  // fiat: Coinbase (intraday) -> Frankfurter (fixing diario) -> open.er-api.com
+  const coinbase = await fetchJsonWithRetry<{ data?: { rates?: Record<string, string> } }>(
+    `https://api.coinbase.com/v2/exchange-rates?currency=${base}`,
+  );
+  const fromCoinbase = Number(coinbase?.data?.rates?.[quote]);
+  if (Number.isFinite(fromCoinbase) && fromCoinbase > 0) return fromCoinbase;
+
   const primary = await fetchJsonWithRetry<{ rates?: Record<string, number> }>(
     `https://api.frankfurter.dev/v1/latest?base=${base}&symbols=${quote}`,
   );
