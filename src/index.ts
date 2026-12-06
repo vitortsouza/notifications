@@ -166,8 +166,20 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
   }
   if (cmd === "/region") {
     const parts = text.split(/\s+/)[1]?.split(",");
-    if (parts && parts.length === 2) {
-      cfg.region = { lat: parseFloat(parts[0]), lon: parseFloat(parts[1]) };
+    const rawLat = parts?.[0]?.trim() ?? "";
+    const rawLon = parts?.[1]?.trim() ?? "";
+    const lat = rawLat ? Number(rawLat) : NaN;
+    const lon = rawLon ? Number(rawLon) : NaN;
+    const valid =
+      parts?.length === 2 &&
+      Number.isFinite(lat) &&
+      Number.isFinite(lon) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lon >= -180 &&
+      lon <= 180;
+    if (valid) {
+      cfg.region = { lat, lon };
       await saveConfig(env.CONFIG, cfg);
       await reply(`Regiao definida: ${cfg.region.lat}, ${cfg.region.lon}`);
     } else {
@@ -200,7 +212,12 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
     const toks = text.split(/\s+/);
     const arg = toks[1];
     if (arg === "threshold" && toks[2]) {
-      cfg.windThreshold = parseFloat(toks[2]);
+      const value = Number(toks[2]);
+      if (!Number.isFinite(value) || value <= 0) {
+        await reply("Limiar de vento invalido. Use /wind threshold <km/h> (ex.: 60).");
+        return;
+      }
+      cfg.windThreshold = value;
       await saveConfig(env.CONFIG, cfg);
       await reply(`Limiar de vento: ${cfg.windThreshold} km/h`);
       return;
@@ -293,13 +310,19 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
       await reply(`Thresholds de ${key} removidos.`);
       return;
     }
-    const vals = toks.slice(3).map(Number).filter((n: number) => !isNaN(n));
-    if (mode === "up") th.up = vals;
-    else if (mode === "down") th.down = vals;
-    else {
+    if (mode !== "up" && mode !== "down") {
       await reply("Modo deve ser up/down/clear/list");
       return;
     }
+    const vals: number[] = (toks.slice(3) as string[]).map((t) => Number(t));
+    if (!vals.length || vals.some((n) => !Number.isFinite(n) || n <= 0)) {
+      await reply(
+        `Informe pelo menos um valor numerico > 0. Ex.: /alert ${key} ${mode} ${mode === "up" ? "6.00" : "5.00"}`,
+      );
+      return;
+    }
+    if (mode === "up") th.up = vals;
+    else th.down = vals;
     cfg.thresholds[key] = th;
     await saveConfig(env.CONFIG, cfg);
     await reply(`${key}: up=[${th.up.join(",")}] down=[${th.down.join(",")}]`);
@@ -328,6 +351,10 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
     }
     if (subcmd === "remove") {
       const name = toks[2];
+      if (!name) {
+        await reply("Uso: /subs remove <nome>");
+        return;
+      }
       cfg.subs = cfg.subs.filter((s) => s.name !== name);
       await saveConfig(env.CONFIG, cfg);
       await reply(`Removido: ${name}`);
@@ -350,7 +377,6 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
     if (subcmd === "add") {
       const name = toks[2];
       const rawDate = toks[3];
-      const amount = toks[4] ? parseFloat(toks[4]) : undefined;
       if (!name || !rawDate) {
         await reply("Uso: /bill add <nome> <DD-MM-YY> [valor]");
         return;
@@ -360,6 +386,14 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
         await reply("Data invalida. Use DD-MM-YY (ex.: 31-12-25)");
         return;
       }
+      let amount: number | undefined;
+      if (toks[4] !== undefined) {
+        amount = Number(toks[4]);
+        if (!Number.isFinite(amount) || amount < 0) {
+          await reply("Valor invalido. Use um numero >= 0 (ex.: 149.90).");
+          return;
+        }
+      }
       cfg.bills = cfg.bills.filter((b) => b.name !== name);
       cfg.bills.push({ name, date, amount });
       await saveConfig(env.CONFIG, cfg);
@@ -368,6 +402,10 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
     }
     if (subcmd === "remove") {
       const name = toks[2];
+      if (!name) {
+        await reply("Uso: /bill remove <nome>");
+        return;
+      }
       cfg.bills = cfg.bills.filter((b) => b.name !== name);
       await saveConfig(env.CONFIG, cfg);
       await reply(`Conta removida: ${name}`);
@@ -388,8 +426,15 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
     const toks = text.split(/\s+/);
     const arg = toks[1];
     if (arg === "on") {
+      if (toks[2]) {
+        const hour = Number(toks[2]);
+        if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
+          await reply("Hora invalida. Use /daily on <0-23> (ex.: /daily on 9).");
+          return;
+        }
+        cfg.dailySummaryHour = hour;
+      }
       cfg.dailySummaryEnabled = true;
-      if (toks[2]) cfg.dailySummaryHour = parseInt(toks[2], 10);
       await saveConfig(env.CONFIG, cfg);
       await reply(`Resumo diario ativado (${cfg.dailySummaryHour}h).`);
       return;

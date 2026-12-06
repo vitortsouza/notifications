@@ -102,11 +102,19 @@ export async function runDaily(env: Env): Promise<void> {
   const lines: string[] = [];
   for (const s of cfg.subs) {
     const d = daysUntil(s.date, cfg.timezone);
+    if (!Number.isFinite(d)) {
+      console.error("data invalida em assinatura", s.name, s.date);
+      continue;
+    }
     if (d < 0) lines.push(`❌ ${s.name} expirou há ${-d} dia(s) (${s.date})`);
     else if (d <= 7) lines.push(`⏰ ${s.name} vence em ${d} dia(s) (${s.date})`);
   }
   for (const b of cfg.bills) {
     const d = daysUntil(b.date, cfg.timezone);
+    if (!Number.isFinite(d)) {
+      console.error("data invalida em conta", b.name, b.date);
+      continue;
+    }
     if (d < 0) lines.push(`❌ Conta ${b.name} venceu há ${-d} dia(s) (${b.date})`);
     else if (d <= 7) lines.push(`💳 Conta ${b.name} vence em ${d} dia(s) (${b.date})${b.amount ? " - " + b.amount : ""}`);
   }
