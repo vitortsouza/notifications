@@ -1,0 +1,385 @@
+import { loadConfig, saveConfig } from "./config";
+import { tgSend } from "./telegram";
+import { runHourly, runDaily } from "./jobs";
+import { fetchPrice, SUPPORTED_FIAT, SUPPORTED_CRYPTO } from "./rates";
+import { fetchWeather } from "./weather";
+import { daysUntil, parseDate } from "./subs";
+import type { Env } from "./types";
+
+export { Env };
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/health") return new Response("ok");
+    if (url.pathname === "/webhook" && request.method === "POST") {
+      let update: any = null;
+      try {
+        update = await request.json();
+      } catch {
+        return new Response("bad request", { status: 400 });
+      }
+      try {
+        await handleUpdate(update, env);
+      } catch (e) {
+        console.error("handleUpdate error", e);
+      }
+      return new Response("ok");
+    }
+    return new Response("not found", { status: 404 });
+  },
+  async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      (async () => {
+        try {
+          await runHourly(env);
+        } catch (e) {
+          console.error("runHourly failed", e);
+        }
+        try {
+          await runDaily(env);
+        } catch (e) {
+          console.error("runDaily failed", e);
+        }
+      })(),
+    );
+  },
+};
+
+async function handleUpdate(update: any, env: Env): Promise<void> {
+  const msg = update?.message;
+  if (!msg) return;
+  const chatId = msg.chat?.id;
+  const text = (msg.text || "").trim();
+  if (!chatId || !text) return;
+
+  const cfg = await loadConfig(env.CONFIG);
+
+  const cmd = text.split(/\s+/)[0].toLowerCase().split("@")[0];
+
+  if (cmd === "/start") {
+    cfg.chatId = chatId;
+    await saveConfig(env.CONFIG, cfg);
+    await tgSend(env.TELEGRAM_BOT_TOKEN, chatId, "Ola! Bot de alertas ativo. Use /help.");
+    return;
+  }
+  if (cfg.chatId && cfg.chatId !== chatId) {
+    console.log("ignored update from non-owner chat", chatId, "owner", cfg.chatId);
+    return;
+  }
+
+  const token = env.TELEGRAM_BOT_TOKEN;
+  const reply = (t: string) => tgSend(token, chatId, t);
+
+  if (cmd === "/help") {
+    await reply(
+      [
+        "Comandos:",
+        "/status - estado atual",
+        "/pause /resume",
+        "/mute [duracao] /unmute - silenciar (ex.: /mute 2h, /mute 30m)",
+        "/region <lat>,<lon> - regiao para clima",
+        "/alert <PAR> up <v...> | down <v...> | clear | list",
+        "  ex.: /alert USD/BRL up 6.00 | /alert list",
+        "/currencies - moedas/criptos suportados",
+        "/quote <PAR> - cotacao atual",
+        "/history <PAR> - historico de cotacao",
+        "/rain on|off  /storm on|off  /heavy on|off  /wind on|off",
+        "/weekdays on|off (alertas so em dias uteis)",
+        "/subs add <nome> <DD-MM-YY> | remove | list",
+        "/bill add <nome> <DD-MM-YY> [valor] | remove | list",
+        "/daily on|off [hora] - resumo diario",
+        "/notify - teste",
+      ].join("\n"),
+    );
+    return;
+  }
+  if (cmd === "/status") {
+    const simNao = (b: boolean) => (b ? "sim" : "nao");
+    const muted = cfg.mutedUntil && Date.now() < cfg.mutedUntil ? new Date(cfg.mutedUntil).toISOString() : "nao";
+    await reply(
+      `Pausado: ${simNao(cfg.paused)}\nFuso: ${cfg.timezone}\nDias uteis: ${simNao(cfg.weekdaysOnly)}\nChuva: ${simNao(cfg.rainEnabled)}\nTempestade: ${simNao(cfg.stormEnabled)}\nChuva forte: ${simNao(cfg.heavyRainEnabled)}\nVento: ${simNao(cfg.windEnabled)} (>=${cfg.windThreshold} km/h)\nMute ate: ${muted}\nResumo diario: ${simNao(cfg.dailySummaryEnabled)} (${cfg.dailySummaryHour}h)\nRegiao: ${cfg.region ? cfg.region.lat + "," + cfg.region.lon : "-"}\nLimiares: ${Object.keys(cfg.thresholds).join(", ") || "-"}\nAssinaturas: ${cfg.subs.length}\nContas: ${cfg.bills.length}`,
+    );
+    return;
+  }
+  if (cmd === "/pause") {
+    cfg.paused = true;
+    await saveConfig(env.CONFIG, cfg);
+    await reply("Pausado.");
+    return;
+  }
+  if (cmd === "/resume") {
+    cfg.paused = false;
+    await saveConfig(env.CONFIG, cfg);
+    await reply("Retomado.");
+    return;
+  }
+  if (cmd === "/mute") {
+    const arg = text.split(/\s+/)[1];
+    let ms = 60 * 60 * 1000;
+    if (arg) {
+      const m = arg.match(/^(\d+)\s*(m|h|d)?$/i);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        const unit = (m[2] || "m").toLowerCase();
+        if (unit === "h") ms = n * 60 * 60 * 1000;
+        else if (unit === "d") ms = n * 24 * 60 * 60 * 1000;
+        else ms = n * 60 * 1000;
+      }
+    }
+    cfg.mutedUntil = Date.now() + ms;
+    await saveConfig(env.CONFIG, cfg);
+    await reply(`Silenciado por ${Math.round(ms / 60000)} min.`);
+    return;
+  }
+  if (cmd === "/unmute") {
+    cfg.mutedUntil = undefined;
+    await saveConfig(env.CONFIG, cfg);
+    await reply("Notificacoes reativadas.");
+    return;
+  }
+  if (cmd === "/region") {
+    const parts = text.split(/\s+/)[1]?.split(",");
+    if (parts && parts.length === 2) {
+      cfg.region = { lat: parseFloat(parts[0]), lon: parseFloat(parts[1]) };
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Regiao definida: ${cfg.region.lat}, ${cfg.region.lon}`);
+    } else {
+      await reply("Uso: /region <lat>,<lon> (ex.: /region -23.55,-46.63)");
+    }
+    return;
+  }
+  if (cmd === "/rain") {
+    const arg = text.split(/\s+/)[1];
+    cfg.rainEnabled = arg !== "off";
+    await saveConfig(env.CONFIG, cfg);
+    await reply(`Alertas de chuva: ${cfg.rainEnabled ? "on" : "off"}`);
+    return;
+  }
+  if (cmd === "/storm") {
+    const arg = text.split(/\s+/)[1];
+    cfg.stormEnabled = arg !== "off";
+    await saveConfig(env.CONFIG, cfg);
+    await reply(`Alertas de tempestade: ${cfg.stormEnabled ? "on" : "off"}`);
+    return;
+  }
+  if (cmd === "/heavy") {
+    const arg = text.split(/\s+/)[1];
+    cfg.heavyRainEnabled = arg !== "off";
+    await saveConfig(env.CONFIG, cfg);
+    await reply(`Alertas de chuva forte: ${cfg.heavyRainEnabled ? "on" : "off"}`);
+    return;
+  }
+  if (cmd === "/wind") {
+    const toks = text.split(/\s+/);
+    const arg = toks[1];
+    if (arg === "threshold" && toks[2]) {
+      cfg.windThreshold = parseFloat(toks[2]);
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Limiar de vento: ${cfg.windThreshold} km/h`);
+      return;
+    }
+    cfg.windEnabled = arg !== "off";
+    await saveConfig(env.CONFIG, cfg);
+    await reply(`Alertas de vento: ${cfg.windEnabled ? "on" : "off"}`);
+    return;
+  }
+  if (cmd === "/weekdays") {
+    const arg = text.split(/\s+/)[1];
+    cfg.weekdaysOnly = arg === "on";
+    await saveConfig(env.CONFIG, cfg);
+    await reply(`Somente dias uteis: ${cfg.weekdaysOnly ? "sim" : "nao"}`);
+    return;
+  }
+  if (cmd === "/currencies") {
+    await reply(
+      "Fiat: " + SUPPORTED_FIAT.join(", ") + "\nCripto: " + SUPPORTED_CRYPTO.join(", "),
+    );
+    return;
+  }
+  if (cmd === "/quote") {
+    let pair = text.split(/\s+/)[1];
+    if (!pair) {
+      await reply("Uso: /quote <PAR ou MOEDA> (ex.: /quote USD/BRL ou /quote BTC)");
+      return;
+    }
+    if (!pair.includes("/")) {
+      const sym = pair.toUpperCase();
+      const isCrypto = ["BTC", "ETH", "BNB", "SOL", "XRP"].includes(sym);
+      pair = isCrypto ? `${sym}/USD` : `${sym}/BRL`;
+      if (sym === "USD") pair = "USD/BRL";
+    }
+    const v = await fetchPrice(pair);
+    if (v === null) await reply("Nao foi possivel obter cotacao.");
+    else await reply(`${pair.toUpperCase()}: ${v.toFixed(6)}`);
+    return;
+  }
+  if (cmd === "/history") {
+    let pair = text.split(/\s+/)[1];
+    if (!pair) {
+      await reply("Uso: /history <PAR ou MOEDA>");
+      return;
+    }
+    if (!pair.includes("/")) {
+      const sym = pair.toUpperCase();
+      const isCrypto = ["BTC", "ETH", "BNB", "SOL", "XRP"].includes(sym);
+      pair = isCrypto ? `${sym}/USD` : `${sym}/BRL`;
+      if (sym === "USD") pair = "USD/BRL";
+    }
+    pair = pair.toUpperCase();
+    const hist = cfg.history[pair] ?? [];
+    if (!hist.length) {
+      await reply("Sem historico para " + pair);
+      return;
+    }
+    await reply(pair + ":\n" + hist.slice(-14).map((h) => `${h.date}: ${h.value.toFixed(6)}`).join("\n"));
+    return;
+  }
+  if (cmd === "/alert") {
+    const toks = text.split(/\s+/);
+    const sub = toks[1]?.toLowerCase();
+    if (sub === "list") {
+      const keys = Object.keys(cfg.thresholds);
+      if (!keys.length) {
+        await reply("Nenhum alerta configurado.");
+        return;
+      }
+      const lines = keys.map((k) => {
+        const th = cfg.thresholds[k];
+        return `${k}: up=[${th.up.join(",")}] down=[${th.down.join(",")}] last=${th.lastValue !== undefined ? th.lastValue.toFixed(6) : "-"}`;
+      });
+      await reply(lines.join("\n"));
+      return;
+    }
+    const pair = toks[1];
+    if (!pair || !pair.includes("/")) {
+      await reply(
+        "Uso: /alert <PAR> up <v...> | down <v...> | clear | list\nO par precisa ter / (ex.: USD/BRL). Ex.: /alert USD/BRL up 6.00",
+      );
+      return;
+    }
+    const key = pair.toUpperCase();
+    const th = cfg.thresholds[key] ?? { up: [], down: [] };
+    const mode = toks[2];
+    if (mode === "clear") {
+      delete cfg.thresholds[key];
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Thresholds de ${key} removidos.`);
+      return;
+    }
+    const vals = toks.slice(3).map(Number).filter((n: number) => !isNaN(n));
+    if (mode === "up") th.up = vals;
+    else if (mode === "down") th.down = vals;
+    else {
+      await reply("Modo deve ser up/down/clear/list");
+      return;
+    }
+    cfg.thresholds[key] = th;
+    await saveConfig(env.CONFIG, cfg);
+    await reply(`${key}: up=[${th.up.join(",")}] down=[${th.down.join(",")}]`);
+    return;
+  }
+  if (cmd === "/subs") {
+    const toks = text.split(/\s+/);
+    const subcmd = toks[1];
+    if (subcmd === "add") {
+      const name = toks[2];
+      const rawDate = toks[3];
+      if (!name || !rawDate) {
+        await reply("Uso: /subs add <nome> <DD-MM-YY>");
+        return;
+      }
+      const date = parseDate(rawDate);
+      if (!date) {
+        await reply("Data invalida. Use DD-MM-YY (ex.: 31-12-25)");
+        return;
+      }
+      cfg.subs = cfg.subs.filter((s) => s.name !== name);
+      cfg.subs.push({ name, date });
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Adicionado: ${name} (${date})`);
+      return;
+    }
+    if (subcmd === "remove") {
+      const name = toks[2];
+      cfg.subs = cfg.subs.filter((s) => s.name !== name);
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Removido: ${name}`);
+      return;
+    }
+    if (subcmd === "list") {
+      if (!cfg.subs.length) {
+        await reply("Nenhuma assinatura.");
+        return;
+      }
+      await reply(cfg.subs.map((s) => `${s.name}: ${s.date}`).join("\n"));
+      return;
+    }
+    await reply("Uso: /subs add|remove|list");
+    return;
+  }
+  if (cmd === "/bill") {
+    const toks = text.split(/\s+/);
+    const subcmd = toks[1];
+    if (subcmd === "add") {
+      const name = toks[2];
+      const rawDate = toks[3];
+      const amount = toks[4] ? parseFloat(toks[4]) : undefined;
+      if (!name || !rawDate) {
+        await reply("Uso: /bill add <nome> <DD-MM-YY> [valor]");
+        return;
+      }
+      const date = parseDate(rawDate);
+      if (!date) {
+        await reply("Data invalida. Use DD-MM-YY (ex.: 31-12-25)");
+        return;
+      }
+      cfg.bills = cfg.bills.filter((b) => b.name !== name);
+      cfg.bills.push({ name, date, amount });
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Conta adicionada: ${name} (${date})`);
+      return;
+    }
+    if (subcmd === "remove") {
+      const name = toks[2];
+      cfg.bills = cfg.bills.filter((b) => b.name !== name);
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Conta removida: ${name}`);
+      return;
+    }
+    if (subcmd === "list") {
+      if (!cfg.bills.length) {
+        await reply("Nenhuma conta.");
+        return;
+      }
+      await reply(cfg.bills.map((b) => `${b.name}: ${b.date}${b.amount ? " (" + b.amount + ")" : ""}`).join("\n"));
+      return;
+    }
+    await reply("Uso: /bill add|remove|list");
+    return;
+  }
+  if (cmd === "/daily") {
+    const toks = text.split(/\s+/);
+    const arg = toks[1];
+    if (arg === "on") {
+      cfg.dailySummaryEnabled = true;
+      if (toks[2]) cfg.dailySummaryHour = parseInt(toks[2], 10);
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Resumo diario ativado (${cfg.dailySummaryHour}h).`);
+      return;
+    }
+    if (arg === "off") {
+      cfg.dailySummaryEnabled = false;
+      await saveConfig(env.CONFIG, cfg);
+      await reply("Resumo diario desativado.");
+      return;
+    }
+    await reply("Uso: /daily on [hora] | off");
+    return;
+  }
+  if (cmd === "/notify") {
+    await reply("Teste de notificacao OK.");
+    return;
+  }
+  await reply("Comando nao reconhecido. /help");
+}

@@ -1,0 +1,9 @@
+node_modules/
+.wrangler/
+.dev.vars
+*.log
+.freebuff/
+.env
+.env.*
+!.env.example
+*.tar.gz
