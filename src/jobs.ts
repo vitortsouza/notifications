@@ -9,6 +9,25 @@ import type { Env } from "./types";
 import { log, errorFields } from "./log";
 
 const MAX_HISTORY = 30;
+
+/** Registra o preco do dia no historico (usado pelo cron e por /quote). */
+export function recordHistory(
+  state: { history: Record<string, { date: string; value: number }[]> },
+  pair: string,
+  value: number,
+  tz: string,
+): void {
+  const today = localDate(tz);
+  const hist = state.history[pair] ?? [];
+  if (!hist.length || hist[hist.length - 1].date !== today) {
+    hist.push({ date: today, value });
+  } else {
+    hist[hist.length - 1].value = value;
+  }
+  if (hist.length > MAX_HISTORY) hist.splice(0, hist.length - MAX_HISTORY);
+  state.history[pair] = hist;
+}
+
 function isMuted(cfg: { mutedUntil?: number }): boolean {
   return !!cfg.mutedUntil && Date.now() < cfg.mutedUntil;
 }
@@ -80,14 +99,7 @@ export async function runHourly(env: Env): Promise<void> {
     }
     const val = price.value;
 
-    const hist = state.history[pair] ?? [];
-    if (!hist.length || hist[hist.length - 1].date !== today) {
-      hist.push({ date: today, value: val });
-    } else {
-      hist[hist.length - 1].value = val;
-    }
-    if (hist.length > MAX_HISTORY) hist.splice(0, hist.length - MAX_HISTORY);
-    state.history[pair] = hist;
+    recordHistory(state, pair, val, cfg.timezone);
 
     const prev = state.lastValue[pair];
     const above = state.above[pair] ?? [];

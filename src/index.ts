@@ -1,7 +1,7 @@
 import { loadConfig, saveConfig, sanitizeConfig, type Config } from "./config";
 import { tgSend, tgSendKeyboard, tgEditMessage, tgAnswerCallback, type InlineKeyboard } from "./telegram";
-import { runHourly, runDaily, formatPrice, historyVariation } from "./jobs";
-import { loadState } from "./state";
+import { runHourly, runDaily, formatPrice, historyVariation, recordHistory } from "./jobs";
+import { loadState, saveState } from "./state";
 import { SUPPORTED_FIAT, SUPPORTED_CRYPTO, isSupportedPair, getPrice, normalizePair } from "./rates";
 import { fetchWeather } from "./weather";
 import { daysUntil, parseDate } from "./subs";
@@ -214,7 +214,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         "/daily on|off [hora] - resumo diario",
         "/quiet on [inicio] [fim] | off - horario de silencio (ex.: /quiet on 22 7)",
         "/cooldown <horas> - intervalo minimo entre alertas do mesmo par (padrao 6h).",
-        "/export - exporta a configuracao em JSON",
+        "/export [csv] - exporta a configuracao (JSON) ou o historico (CSV)",
         "/restore <json> - restaura a configuracao (use o JSON do /export)",
         "/notify - teste",
       ].join("\n"),
@@ -393,6 +393,11 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
       const change = historyVariation(state.history[pair]);
       const note = [change, price.stale ? "defasado" : null].filter(Boolean).join(", ");
       await reply(`${pair.toUpperCase()}: ${formatPrice(price.value)}${note ? ` (${note})` : ""}`);
+      const before = JSON.stringify(state.history[pair] ?? []);
+      recordHistory(state, pair, price.value, cfg.timezone);
+      if (JSON.stringify(state.history[pair]) !== before) {
+        await saveState(env.CONFIG, state).catch(() => {});
+      }
     }
     return;
   }
@@ -655,6 +660,20 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     return;
   }
   if (cmd === "/export") {
+    const mode = text.split(/\s+/)[1]?.toLowerCase();
+    if (mode === "csv") {
+      const state = await loadState(env.CONFIG, cfg);
+      const rows = ["date,pair,value"];
+      for (const [pair, hist] of Object.entries(state.history)) {
+        for (const h of hist) rows.push(`${h.date},${pair},${h.value}`);
+      }
+      if (rows.length === 1) {
+        await reply("Sem historico para exportar. Use /quote ou aguarde o cron.");
+        return;
+      }
+      await reply("```csv\n" + rows.join("\n") + "\n```");
+      return;
+    }
     await reply(JSON.stringify(cfg, null, 2));
     return;
   }
