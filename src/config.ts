@@ -99,3 +99,101 @@ export async function saveConfig(kv: KVNamespace, c: Config): Promise<void> {
   if (previous && parseConfig(previous)) await kv.put(BACKUP_KEY, previous);
   await kv.put(CONFIG_KEY, JSON.stringify(c));
 }
+
+function isHour(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 23;
+}
+
+function isIsoDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const t = Date.parse(value + "T00:00:00Z");
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === value;
+}
+
+function positiveNumbers(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((n): n is number => typeof n === "number" && Number.isFinite(n) && n > 0);
+}
+
+/**
+ * Valida e normaliza um JSON vindo de /restore. Ignora campos desconhecidos e
+ * nunca aceita `chatId` do payload (o dono e sempre o chat atual).
+ */
+export function sanitizeConfig(input: unknown, chatId: number): Config {
+  const base = defaultConfig();
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { ...base, chatId };
+  const c = input as Record<string, unknown>;
+  const asBool = (key: string, fallback: boolean): boolean =>
+    typeof c[key] === "boolean" ? (c[key] as boolean) : fallback;
+
+  const cfg: Config = {
+    chatId,
+    paused: asBool("paused", base.paused),
+    timezone: typeof c.timezone === "string" && c.timezone.trim() ? c.timezone.trim() : base.timezone,
+    weekdaysOnly: asBool("weekdaysOnly", base.weekdaysOnly),
+    rainEnabled: asBool("rainEnabled", base.rainEnabled),
+    stormEnabled: asBool("stormEnabled", base.stormEnabled),
+    heavyRainEnabled: asBool("heavyRainEnabled", base.heavyRainEnabled),
+    windEnabled: asBool("windEnabled", base.windEnabled),
+    windThreshold:
+      typeof c.windThreshold === "number" && Number.isFinite(c.windThreshold) && c.windThreshold > 0
+        ? c.windThreshold
+        : base.windThreshold,
+    thresholds: {},
+    subs: [],
+    bills: [],
+    dailySummaryEnabled: asBool("dailySummaryEnabled", base.dailySummaryEnabled),
+    dailySummaryHour: isHour(c.dailySummaryHour) ? c.dailySummaryHour : base.dailySummaryHour,
+    quietEnabled: asBool("quietEnabled", base.quietEnabled),
+    quietStart: isHour(c.quietStart) ? c.quietStart : base.quietStart,
+    quietEnd: isHour(c.quietEnd) ? c.quietEnd : base.quietEnd,
+    cooldownHours:
+      typeof c.cooldownHours === "number" && Number.isInteger(c.cooldownHours) && c.cooldownHours >= 0 && c.cooldownHours <= 168
+        ? c.cooldownHours
+        : base.cooldownHours,
+  };
+
+  if (typeof c.mutedUntil === "number" && Number.isFinite(c.mutedUntil)) {
+    cfg.mutedUntil = c.mutedUntil;
+  }
+  if (c.region && typeof c.region === "object") {
+    const r = c.region as Record<string, unknown>;
+    const lat = r.lat, lon = r.lon;
+    if (
+      typeof lat === "number" && Number.isFinite(lat) && lat >= -90 && lat <= 90 &&
+      typeof lon === "number" && Number.isFinite(lon) && lon >= -180 && lon <= 180
+    ) {
+      cfg.region = { lat, lon };
+    }
+  }
+  if (c.thresholds && typeof c.thresholds === "object") {
+    for (const [pair, raw] of Object.entries(c.thresholds as Record<string, unknown>)) {
+      if (!raw || typeof raw !== "object") continue;
+      const th = raw as Record<string, unknown>;
+      const up = positiveNumbers(th.up);
+      const down = positiveNumbers(th.down);
+      if (up.length || down.length) cfg.thresholds[pair.toUpperCase()] = { up, down };
+    }
+  }
+  if (Array.isArray(c.subs)) {
+    for (const raw of c.subs) {
+      if (!raw || typeof raw !== "object") continue;
+      const s = raw as Record<string, unknown>;
+      if (typeof s.name === "string" && s.name.trim() && isIsoDate(s.date)) {
+        cfg.subs.push({ name: s.name.trim(), date: s.date });
+      }
+    }
+  }
+  if (Array.isArray(c.bills)) {
+    for (const raw of c.bills) {
+      if (!raw || typeof raw !== "object") continue;
+      const b = raw as Record<string, unknown>;
+      if (typeof b.name === "string" && b.name.trim() && isIsoDate(b.date)) {
+        const bill: Bill = { name: b.name.trim(), date: b.date };
+        if (typeof b.amount === "number" && Number.isFinite(b.amount) && b.amount >= 0) bill.amount = b.amount;
+        cfg.bills.push(bill);
+      }
+    }
+  }
+  return cfg;
+}

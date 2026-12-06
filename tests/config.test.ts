@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { sanitizeConfig } from "../src/config";
+
+describe("sanitizeConfig", () => {
+  it("forca o chatId atual e ignora o do payload", () => {
+    const cfg = sanitizeConfig({ chatId: 999, paused: true }, 42);
+    expect(cfg.chatId).toBe(42);
+    expect(cfg.paused).toBe(true);
+  });
+
+  it("normaliza numeros e horas invalidas para os defaults", () => {
+    const cfg = sanitizeConfig(
+      { windThreshold: -1, dailySummaryHour: 99, quietStart: 25, cooldownHours: 999 },
+      1,
+    );
+    expect(cfg.windThreshold).toBe(60);
+    expect(cfg.dailySummaryHour).toBe(9);
+    expect(cfg.quietStart).toBe(22);
+    expect(cfg.cooldownHours).toBe(6);
+  });
+
+  it("filtra thresholds, subs e bills invalidos", () => {
+    const cfg = sanitizeConfig(
+      {
+        thresholds: {
+          "usd/brl": { up: [6, -1, "x"], down: [5] },
+          invalido: { up: [], down: [] },
+        },
+        subs: [
+          { name: "Netflix", date: "2026-01-10" },
+          { name: "Ruim", date: "2026-02-31" },
+        ],
+        bills: [
+          { name: "Luz", date: "2026-01-05", amount: 100 },
+          { name: "SemData" },
+        ],
+      },
+      7,
+    );
+    expect(cfg.thresholds["USD/BRL"]).toEqual({ up: [6], down: [5] });
+    expect(cfg.thresholds["invalido"]).toBeUndefined();
+    expect(cfg.subs).toEqual([{ name: "Netflix", date: "2026-01-10" }]);
+    expect(cfg.bills).toEqual([{ name: "Luz", date: "2026-01-05", amount: 100 }]);
+  });
+
+  it("descarta regiao fora das faixas", () => {
+    expect(sanitizeConfig({ region: { lat: 100, lon: 0 } }, 1).region).toBeUndefined();
+    expect(sanitizeConfig({ region: { lat: -23, lon: -46 } }, 1).region).toEqual({
+      lat: -23,
+      lon: -46,
+    });
+  });
+});

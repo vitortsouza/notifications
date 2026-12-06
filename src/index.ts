@@ -1,4 +1,4 @@
-import { loadConfig, saveConfig, defaultConfig, type Config } from "./config";
+import { loadConfig, saveConfig, sanitizeConfig } from "./config";
 import { tgSend } from "./telegram";
 import { runHourly, runDaily, formatPrice, historyVariation } from "./jobs";
 import { loadState } from "./state";
@@ -562,14 +562,12 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
       return;
     }
     try {
-      const parsed = JSON.parse(payload) as Partial<Config>;
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("payload invalido");
-      }
-      // Nao permite trocar o dono do bot via restore.
-      const restored: Config = { ...defaultConfig(), ...parsed, chatId };
+      const parsed: unknown = JSON.parse(payload);
+      const restored = sanitizeConfig(parsed, chatId);
       await saveConfig(env.CONFIG, restored);
-      await reply("Configuracao restaurada.");
+      await reply(
+        `Configuracao restaurada (${restored.subs.length} assinaturas, ${restored.bills.length} contas, ${Object.keys(restored.thresholds).length} alertas).`,
+      );
     } catch (e) {
       await reply("JSON invalido: " + (e instanceof Error ? e.message : "erro"));
     }
