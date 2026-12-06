@@ -37,17 +37,42 @@ export async function fetchPrice(pair: string): Promise<number | null> {
   if (CRYPTO[base]) {
     const id = CRYPTO[base];
     const vs = quote.toLowerCase();
-    const data = await fetchJsonWithRetry<Record<string, Record<string, number>>>(
+    const primary = await fetchJsonWithRetry<Record<string, Record<string, number>>>(
       `https://api.coingecko.com/api/v3/simple/price?ids=${id}&vs_currencies=${vs}`,
     );
-    return data?.[id]?.[vs] ?? null;
+    const fromCoingecko = primary?.[id]?.[vs];
+    if (typeof fromCoingecko === "number") return fromCoingecko;
+
+    // Fallback apenas para pares em USD (Binance negocia em USDT).
+    if (quote === "USD") {
+      const fallback = await fetchJsonWithRetry<{ price?: string }>(
+        `https://api.binance.com/api/v3/ticker/price?symbol=${base}USDT`,
+      );
+      const value = Number(fallback?.price);
+      if (Number.isFinite(value) && value > 0) {
+        console.warn("usando fallback Binance para", pair);
+        return value;
+      }
+    }
+    return null;
   }
 
-  // fiat via Frankfurter
-  const data = await fetchJsonWithRetry<{ rates?: Record<string, number> }>(
+  // fiat via Frankfurter (primario) e open.er-api.com (fallback)
+  const primary = await fetchJsonWithRetry<{ rates?: Record<string, number> }>(
     `https://api.frankfurter.dev/v1/latest?base=${base}&symbols=${quote}`,
   );
-  return data?.rates?.[quote] ?? null;
+  const fromFrankfurter = primary?.rates?.[quote];
+  if (typeof fromFrankfurter === "number") return fromFrankfurter;
+
+  const fallback = await fetchJsonWithRetry<{ rates?: Record<string, number> }>(
+    `https://open.er-api.com/v6/latest/${base}`,
+  );
+  const fromFallback = fallback?.rates?.[quote];
+  if (typeof fromFallback === "number") {
+    console.warn("usando fallback open.er-api para", pair);
+    return fromFallback;
+  }
+  return null;
 }
 
 // backward compat
