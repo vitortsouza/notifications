@@ -18,31 +18,37 @@ export async function runHourly(env: Env): Promise<void> {
 
   // currency/crypto thresholds (transition-based dedup) + history
   for (const [pair, th] of Object.entries(cfg.thresholds)) {
-    const val = await fetchPrice(pair);
-    if (val === null) continue;
-    // history
-    const today = localDate(cfg.timezone);
-    const hist = cfg.history[pair] ?? [];
-    if (!hist.length || hist[hist.length - 1].date !== today) {
-      hist.push({ date: today, value: val });
-    } else {
-      hist[hist.length - 1].value = val;
-    }
-    if (hist.length > 30) hist.splice(0, hist.length - 30);
-    cfg.history[pair] = hist;
+    try {
+      const val = await fetchPrice(pair);
+      if (val === null) continue;
+      // history
+      const today = localDate(cfg.timezone);
+      const hist = cfg.history[pair] ?? [];
+      if (!hist.length || hist[hist.length - 1].date !== today) {
+        hist.push({ date: today, value: val });
+      } else {
+        hist[hist.length - 1].value = val;
+      }
+      if (hist.length > 30) hist.splice(0, hist.length - 30);
+      cfg.history[pair] = hist;
 
-    const prev = th.lastValue;
-    const msgs: string[] = [];
-    if (prev !== undefined) {
-      for (const v of th.up) {
-        if (prev <= v && val > v) msgs.push(`📈 ${pair} subiu acima de ${v}: ${val.toFixed(4)}`);
+      const prev = th.lastValue;
+      const msgs: string[] = [];
+      if (prev !== undefined) {
+        for (const v of th.up) {
+          if (prev <= v && val > v) msgs.push(`📈 ${pair} subiu acima de ${v}: ${val.toFixed(4)}`);
+        }
+        for (const v of th.down) {
+          if (prev >= v && val < v) msgs.push(`📉 ${pair} caiu abaixo de ${v}: ${val.toFixed(4)}`);
+        }
       }
-      for (const v of th.down) {
-        if (prev >= v && val < v) msgs.push(`📉 ${pair} caiu abaixo de ${v}: ${val.toFixed(4)}`);
+      th.lastValue = val;
+      if (msgs.length && !(await tgSend(token, cfg.chatId, msgs.join("\n")))) {
+        console.error("falha ao enviar alerta de cotacao", pair);
       }
+    } catch (e) {
+      console.error("erro ao processar par", pair, e);
     }
-    th.lastValue = val;
-    if (msgs.length) await tgSend(token, cfg.chatId, msgs.join("\n"));
   }
 
   // weather
@@ -53,29 +59,33 @@ export async function runHourly(env: Env): Promise<void> {
       // rain (any)
       if (cfg.rainEnabled && w.rain) {
         if (cfg.lastWeatherNotifiedDate !== today) {
-          await tgSend(token, cfg.chatId, `🌧️ Chuva prevista hoje (${w.amount.toFixed(1)} mm).`);
-          cfg.lastWeatherNotifiedDate = today;
+          if (await tgSend(token, cfg.chatId, `🌧️ Chuva prevista hoje (${w.amount.toFixed(1)} mm).`)) {
+            cfg.lastWeatherNotifiedDate = today;
+          }
         }
       }
       // storm
       if (cfg.stormEnabled && w.storm) {
         if (cfg.lastStormNotifiedDate !== today) {
-          await tgSend(token, cfg.chatId, `⛈️ Tempestade prevista hoje (codigo ${w.weatherCode}).`);
-          cfg.lastStormNotifiedDate = today;
+          if (await tgSend(token, cfg.chatId, `⛈️ Tempestade prevista hoje (codigo ${w.weatherCode}).`)) {
+            cfg.lastStormNotifiedDate = today;
+          }
         }
       }
       // heavy rain
       if (cfg.heavyRainEnabled && w.heavyRain) {
         if (cfg.lastHeavyRainNotifiedDate !== today) {
-          await tgSend(token, cfg.chatId, `🌊 Chuva forte prevista hoje (${w.amount.toFixed(1)} mm).`);
-          cfg.lastHeavyRainNotifiedDate = today;
+          if (await tgSend(token, cfg.chatId, `🌊 Chuva forte prevista hoje (${w.amount.toFixed(1)} mm).`)) {
+            cfg.lastHeavyRainNotifiedDate = today;
+          }
         }
       }
       // wind
       if (cfg.windEnabled && w.wind >= cfg.windThreshold) {
         if (cfg.lastWindNotifiedDate !== today) {
-          await tgSend(token, cfg.chatId, `💨 Vento forte previsto hoje (${w.wind.toFixed(0)} km/h).`);
-          cfg.lastWindNotifiedDate = today;
+          if (await tgSend(token, cfg.chatId, `💨 Vento forte previsto hoje (${w.wind.toFixed(0)} km/h).`)) {
+            cfg.lastWindNotifiedDate = today;
+          }
         }
       }
     }
@@ -133,7 +143,11 @@ export async function runDaily(env: Env): Promise<void> {
 
   if (lines.length) {
     const header = cfg.dailySummaryEnabled ? "Resumo diario:" : "Assinaturas:";
-    await tgSend(token, cfg.chatId, header + "\n" + lines.join("\n"));
+    const sent = await tgSend(token, cfg.chatId, header + "\n" + lines.join("\n"));
+    if (!sent) {
+      console.error("falha ao enviar resumo/assinaturas; tentara novamente na proxima execucao");
+      return;
+    }
   }
   cfg.lastDailySummaryDate = today;
   await saveConfig(env.CONFIG, cfg);
