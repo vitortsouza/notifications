@@ -1,7 +1,8 @@
 import { loadConfig, saveConfig } from "./config";
 import { tgSend } from "./telegram";
-import { runHourly, runDaily } from "./jobs";
-import { fetchPrice, SUPPORTED_FIAT, SUPPORTED_CRYPTO, isCrypto, isSupportedPair } from "./rates";
+import { runHourly, runDaily, formatPrice } from "./jobs";
+import { loadState } from "./state";
+import { SUPPORTED_FIAT, SUPPORTED_CRYPTO, isCrypto, isSupportedPair, getPrice } from "./rates";
 import { fetchWeather } from "./weather";
 import { daysUntil, parseDate } from "./subs";
 import type { Env } from "./types";
@@ -255,9 +256,13 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
       await reply(`Par ${pair.toUpperCase()} nao suportado. Use /currencies para ver os suportados.`);
       return;
     }
-    const v = await fetchPrice(pair);
-    if (v === null) await reply("Nao foi possivel obter cotacao.");
-    else await reply(`${pair.toUpperCase()}: ${v.toFixed(6)}`);
+    const price = await getPrice(env.CONFIG, pair);
+    if (!price) {
+      await reply(`Nao foi possivel obter cotacao de ${pair.toUpperCase()} (fonte indisponivel e sem cache).`);
+    } else {
+      const note = price.stale ? " (defasado)" : "";
+      await reply(`${pair.toUpperCase()}: ${formatPrice(price.value)}${note}`);
+    }
     return;
   }
   if (cmd === "/history") {
@@ -272,12 +277,13 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
       if (sym === "USD") pair = "USD/BRL";
     }
     pair = pair.toUpperCase();
-    const hist = cfg.history[pair] ?? [];
+    const state = await loadState(env.CONFIG, cfg);
+    const hist = state.history[pair] ?? [];
     if (!hist.length) {
       await reply("Sem historico para " + pair);
       return;
     }
-    await reply(pair + ":\n" + hist.slice(-14).map((h) => `${h.date}: ${h.value.toFixed(6)}`).join("\n"));
+    await reply(pair + ":\n" + hist.slice(-14).map((h) => `${h.date}: ${formatPrice(h.value)}`).join("\n"));
     return;
   }
   if (cmd === "/alert") {
@@ -291,7 +297,7 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
       }
       const lines = keys.map((k) => {
         const th = cfg.thresholds[k];
-        return `${k}: up=[${th.up.join(",")}] down=[${th.down.join(",")}] last=${th.lastValue !== undefined ? th.lastValue.toFixed(6) : "-"}`;
+        return `${k}: up=[${th.up.join(",")}] down=[${th.down.join(",")}]`;
       });
       await reply(lines.join("\n"));
       return;

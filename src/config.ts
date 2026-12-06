@@ -1,7 +1,6 @@
 export type Threshold = {
   up: number[];
   down: number[];
-  lastValue?: number;
 };
 
 export type Sub = { name: string; date: string };
@@ -24,14 +23,8 @@ export type Config = {
   thresholds: Record<string, Threshold>;
   subs: Sub[];
   bills: Bill[];
-  lastWeatherNotifiedDate?: string;
-  lastStormNotifiedDate?: string;
-  lastWindNotifiedDate?: string;
-  lastHeavyRainNotifiedDate?: string;
   dailySummaryEnabled: boolean;
   dailySummaryHour: number;
-  lastDailySummaryDate?: string;
-  history: Record<string, HistoryEntry[]>;
 };
 
 export const defaultConfig = (): Config => ({
@@ -48,7 +41,6 @@ export const defaultConfig = (): Config => ({
   bills: [],
   dailySummaryEnabled: false,
   dailySummaryHour: 9,
-  history: {},
 });
 
 const CONFIG_KEY = "config";

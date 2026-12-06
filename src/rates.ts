@@ -52,3 +52,41 @@ export async function fetchPrice(pair: string): Promise<number | null> {
 
 // backward compat
 export const fetchRate = fetchPrice;
+
+export type PriceResult = { value: number; ts: number; stale: boolean };
+
+const PRICE_CACHE_TTL = 24 * 60 * 60;
+
+function cacheKey(pair: string): string {
+  return `price:${pair.toUpperCase()}`;
+}
+
+/**
+ * Preço com cache em KV: usa o valor ao vivo e, se a fonte falhar, devolve o
+ * último valor conhecido (até 24h) marcado como `stale`.
+ */
+export async function getPrice(kv: KVNamespace, pair: string): Promise<PriceResult | null> {
+  const key = cacheKey(pair);
+  const live = await fetchPrice(pair);
+  if (live !== null) {
+    const now = Date.now();
+    try {
+      await kv.put(key, JSON.stringify({ value: live, ts: now }), {
+        expirationTtl: PRICE_CACHE_TTL,
+      });
+    } catch (e) {
+      console.error("falha ao gravar cache de preco", pair, e);
+    }
+    return { value: live, ts: now, stale: false };
+  }
+
+  const raw = await kv.get(key);
+  if (!raw) return null;
+  try {
+    const cached = JSON.parse(raw) as { value?: number; ts?: number };
+    if (typeof cached.value !== "number" || typeof cached.ts !== "number") return null;
+    return { value: cached.value, ts: cached.ts, stale: true };
+  } catch {
+    return null;
+  }
+}
