@@ -51,17 +51,50 @@ export const defaultConfig = (): Config => ({
   history: {},
 });
 
-export async function loadConfig(kv: KVNamespace): Promise<Config> {
-  const raw = await kv.get("config");
-  if (!raw) return defaultConfig();
+const CONFIG_KEY = "config";
+const BACKUP_KEY = "config:bak";
+
+function parseConfig(raw: string): Config | null {
   try {
-    const c = JSON.parse(raw) as Config;
-    return { ...defaultConfig(), ...c };
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return { ...defaultConfig(), ...(parsed as Partial<Config>) };
   } catch {
-    return defaultConfig();
+    return null;
   }
 }
 
+export async function loadConfig(kv: KVNamespace): Promise<Config> {
+  const raw = await kv.get(CONFIG_KEY);
+  if (!raw) return defaultConfig();
+
+  const parsed = parseConfig(raw);
+  if (parsed) return parsed;
+
+  console.error("config invalida no KV; tentando backup");
+  const bak = await kv.get(BACKUP_KEY);
+  if (bak) {
+    const fromBackup = parseConfig(bak);
+    if (fromBackup) {
+      console.warn("config restaurada a partir de config:bak");
+      return fromBackup;
+    }
+  }
+
+  // Preserva o conteudo corrompido para diagnostico antes de qualquer sobrescrita.
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  try {
+    await kv.put(`config:corrupt:${stamp}`, raw);
+  } catch (e) {
+    console.error("falha ao preservar config corrompida", e);
+  }
+  console.error("backup invalido; usando defaults (config corrompida preservada em config:corrupt:*)");
+  return defaultConfig();
+}
+
 export async function saveConfig(kv: KVNamespace, c: Config): Promise<void> {
-  await kv.put("config", JSON.stringify(c));
+  // Mantem a versao anterior para recuperacao em caso de escrita parcial/corrupcao.
+  const previous = await kv.get(CONFIG_KEY);
+  if (previous) await kv.put(BACKUP_KEY, previous);
+  await kv.put(CONFIG_KEY, JSON.stringify(c));
 }
