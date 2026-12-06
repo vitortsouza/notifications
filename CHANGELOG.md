@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-12-06 — Melhorias não críticas (itens 8–18 da auditoria)
+
+### Estado e estabilidade
+- Estado de execução separado da config: nova chave KV `state` (`lastValue`,
+  `history`, `above`, `cooldown`, `lastNotified`) com migração automática dos
+  campos legados de `config`. Comandos gravam `config`; cron grava `state`.
+- Cooldown de 6h por par e aviso de retorno ao normal após um limiar `up` alertado.
+- Cotações coletadas em paralelo no ciclo horário e no resumo diário.
+- `daysUntil` valida datas por round-trip (rejeita `2025-02-31`).
+
+### Resiliência
+- Fallback de provedores: Frankfurter → open.er-api.com; CoinGecko → Binance
+  (pares em USD). Cache de preço de 24h em `price:<PAR>` com aviso "(defasado)".
+- Heartbeat do cron em `heartbeat`; `/health` retorna JSON com status e idade do
+  pulso (503 se > 2h; "unknown" no primeiro deploy).
+- Observabilidade do Worker habilitada em `wrangler.toml`.
+
+### Funcionalidades e UX
+- `/quiet on [inicio] [fim] | off` (horário de silêncio; preços/estado continuam
+  atualizando).
+- `/export` e `/restore <json>` para backup/restauração da configuração.
+- Formatação de valores adaptativa em pt-BR (fiat/cripto) em `/quote`, `/history`,
+  alertas e resumo diário; mensagens de erro distinguem par inválido × fonte fora
+  × dado defasado.
+- `handleUpdate` tipado com `TelegramUpdate`; `normalizePair` centralizado; código
+  morto removido (`fetchRate`, `fetchRainToday`).
+
+### Qualidade
+- Vitest com 13 testes (datas, chunking, pares suportados) e script `npm test`.
+- GitHub Actions (`.github/workflows/ci.yml`): typecheck + testes em push/PR;
+  job de deploy opcional via `vars.ENABLE_DEPLOY=true`.
+- README/CHANGELOG atualizados com o comportamento novo e backlog restante.
+
 ## 2026-12-05 — Correções críticas da auditoria
 
 ### Segurança

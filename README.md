@@ -82,6 +82,9 @@ npm run typecheck
 - `/subs add <nome> <DD-MM-YY>` / `remove` / `list`
 - `/bill add <nome> <DD-MM-YY> [valor]` / `remove` / `list`
 - `/daily on [hora]` / `off` — resumo diário.
+- `/quiet on [inicio] [fim]` / `off` — horário de silêncio (ex.: `/quiet on 22 7`).
+- `/export` — envia a configuração em JSON (para backup).
+- `/restore <json>` — restaura a configuração a partir do JSON do `/export` (não troca o dono).
 - `/notify` — teste.
 
 ## Datas
@@ -103,14 +106,19 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
 - `src/weather.ts` — `fetchWeather` (chuva, tempestade, vento).
 - `src/subs.ts` — `daysUntil`, `isWeekend`, `localHour`, `localDate`, `parseDate`.
 - `src/http.ts` — `fetchWithTimeout`, `fetchJsonWithRetry` (timeout + backoff).
+- `src/state.ts` — estado de execução separado da config (histórico, lastValue, dedup).
 - `src/telegram.ts` — `tgSend` (retry/chunking), `tgSetWebhook`.
-- `src/types.ts` — interface `Env`.
+- `src/types.ts` — `Env` e `TelegramUpdate`.
+- `tests/` — Vitest para datas, chunking e pares suportados.
+- `.github/workflows/ci.yml` — typecheck + testes (+ deploy opcional).
 - `wrangler.toml` — cron, KV binding, compatibility_date.
 
 ## APIs externas
 
 - Frankfurter (câmbio fiat, fixing diário): https://api.frankfurter.dev
+  - fallback: https://open.er-api.com
 - CoinGecko (cripto, sem chave): https://api.coingecko.com
+  - fallback (pares em USD): https://api.binance.com
 - Open-Meteo (clima, uso não-comercial): https://api.open-meteo.com
 
 ## Segurança e resiliência (implementado)
@@ -131,38 +139,61 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
   `config:bak`; config inválida é restaurada do backup, e se o backup também
   estiver inválido o conteúdo corrompido é preservado em `config:corrupt:<ts>`.
 - Deduplicação diária (clima/resumo) só é marcada depois de um envio confirmado.
+- **Estado separado da config** (`state`): histórico, último preço, cooldown e flags
+  de dedup saem do objeto de configuração. Comandos gravam só `config`; o cron grava
+  só `state`, reduzindo lost updates. Há migração automática dos campos legados.
+- **Fallback de cotações**: Frankfurter → open.er-api.com e CoinGecko → Binance
+  (pares em USD), com cache de 24h. Se as fontes caírem, o último valor é usado e a
+  mensagem avisa "(defasado)".
+- **Cooldown de 6h por par** (evita spam em oscilação) e aviso de retorno ao normal
+  quando o preço volta abaixo de um limiar `up` já alertado.
+- **Heartbeat do cron** em `heartbeat`; `/health` retorna JSON com
+  `status`/`heartbeatAgeMinutes` e HTTP 503 se o último pulso tem mais de 2h.
+- **Horário de silêncio** (`/quiet`): atualiza estado/preços mas não envia alertas.
+- `/export` e `/restore` para backup manual da configuração.
+- Observabilidade do Worker habilitada (`[observability]` no `wrangler.toml`).
+- Testes unitários (Vitest) e CI (typecheck + testes) no GitHub Actions.
 
 ## Configuração (KV)
 
-Chave `config` (JSON). Campos principais:
+Chaves:
+- `config` (JSON, configuração do usuário)
+- `state` (JSON, estado de execução: `lastValue`, `history`, `above`, `cooldown`,
+  `lastNotified`)
+- `heartbeat` (timestamp ms da última execução do cron)
+- `price:<PAR>` (cache de cotação, TTL 24h)
+- `config:bak` (versão anterior da config) e `config:corrupt:<ts>` (diagnóstico)
+
+Campos de `config`:
 - `chatId`, `paused`, `mutedUntil`, `timezone`, `weekdaysOnly`
 - `region: { lat, lon }`
 - `rainEnabled`, `stormEnabled`, `heavyRainEnabled`, `windEnabled`, `windThreshold`
-- `thresholds: { "USD/BRL": { up, down, lastValue } }`
+- `thresholds: { "USD/BRL": { up, down } }`
 - `subs: [{ name, date }]`, `bills: [{ name, date, amount }]`
-- `dailySummaryEnabled`, `dailySummaryHour`, `lastDailySummaryDate`
-- `history: { "USD/BRL": [{ date, value }] }`
+- `dailySummaryEnabled`, `dailySummaryHour`
+- `quietEnabled`, `quietStart`, `quietEnd`
 
 ## Manutenção / deploy
 
 Deploy via WSL (evitar `/mnt/c` lento):
 ```bash
-# sync código para WSL
-rsync -a /mnt/c/Scripts/notifications/ /home/vitor/notif/ --exclude='node_modules'
-# instalar deps (primeira vez)
-cd /home/vitor/notif && npm install
-# typecheck
-source ~/.nvm/nvm.sh && cd /home/vitor/notif && npx tsc --noEmit
-# deploy
-source ~/.nvm/nvm.sh && cd /home/vitor/notif && node node_modules/wrangler/bin/wrangler.js deploy
-# sync de volta
-rsync -a /home/vitor/notif/src/ /mnt/c/Scripts/notifications/src/
+# sync código para WSL (segredos em ~/.notif-webhook-secret ficam fora)
+rsync -a --delete --exclude=node_modules --exclude=.wrangler --exclude=.git \
+  /mnt/c/Scripts/notifications/ /home/vitor/notif/
+cd /home/vitor/notif
+npm install            # primeira vez / quando mudar dependências
+npm run typecheck
+npm test
+node node_modules/wrangler/bin/wrangler.js deploy
 ```
 
-Após deploy, verificar `/health`:
+Após deploy, verificar `/health` (JSON):
 ```bash
 curl -s https://notifications.sky-rel-9ae.workers.dev/health
+# {"status":"ok","heartbeatAgeMinutes":12}
 ```
+`status: "unknown"` = cron ainda não rodou desde o deploy (não é erro);
+`503 stale` = cron parado há mais de 2h.
 
 ## Troubleshooting
 
@@ -185,42 +216,36 @@ curl -s https://notifications.sky-rel-9ae.workers.dev/health
 
 ## Melhorias pendentes (não críticas, não implementadas)
 
-Itens de estabilidade/segurança críticos já foram aplicados (ver seção
-"Segurança e resiliência"). O que segue é backlog priorizado por valor.
+Itens 8–13 do backlog original foram aplicados (heartbeat/health, observabilidade,
+separação de estado, fallback/cache, testes/CI, quiet hours, cooldown/retorno ao
+normal, formatação adaptativa, `/export`/`/restore`). O que permanece:
 
 ### Curto prazo
 
-1. **Heartbeat / watchdog do cron** — gravar `heartbeat` no KV a cada execução,
-   `/health` validar o frescor (< 2h) e alertar o dono se o cron parar. Hoje uma
-   falha silenciosa do trigger/token só é percebida por ausência de mensagens.
-2. **Observabilidade** — habilitar `[observability]` no `wrangler.toml` e
-   padronizar logs estruturados (`command`, `pair`, `duration`, `chatId` mascarado).
-3. **Atomicidade da config** — toda a config vive numa chave KV e o ciclo
-   cron/comando é read-modify-write. Durable Object (ou D1) elimina lost updates;
-   alternativa paliativa é separar estado (`history`/`lastValue`) do restante.
-4. **Fallback de provedores de cotação** — fiat: `open.er-api.com`; cripto:
-   `api.binance.com/api/v3/ticker/price`. Guardar último valor válido com timestamp
-   e avisar "dado de HH:mm" quando a fonte falhar.
-5. **Testes e CI** — Vitest + `wrangler unstable_dev`, GitHub Actions com
-   `typecheck` + `test` + deploy; `.nvmrc` e script `test` no `package.json`.
-6. **Registry de comandos** — substituir a cadeia de `if` em `handleUpdate` por um
-   mapa `command -> handler`; tipar `TelegramUpdate` (hoje `any`).
+1. **Atletamento de escrita atômica (Durable Object ou D1)** — a separação
+   `config`/`state` reduz o problema, mas não elimina lost updates em acessos
+   concorrentes ao mesmo objeto.
+2. **Registry de comandos** — `handleUpdate` ainda é uma cadeia de `if`; extrair
+   para mapa `command -> handler` (o `TelegramUpdate` já está tipado).
+3. **Logs estruturados** — `[observability]` está ligado, mas os logs seguem
+   texto livre; padronizar campos (`command`, `pair`, `duration`, `chatId`
+   mascarado).
+4. **Alerta ativo de cron parado** — `/health` detecta staleness, mas nada avisa o
+   dono; usar UptimeRobot/BetterStack no `/health` ou um segundo cron watchdog.
 
 ### Evolução
 
-7. **Multi-chat / allowlist** com config por chat (`cfg:{chatId}`).
-8. **Teclados inline** para toggles, mute e confirmação de operações destrutivas
+5. **Multi-chat / allowlist** com config por chat (`cfg:{chatId}`).
+6. **Teclados inline** para toggles, mute e confirmação de operações destrutivas
    (`/alert clear`, `/bill remove`).
-9. **Quiet hours** (janela noturna automática) e mute por tipo de alerta.
-10. **Cooldown/re-arm + aviso de retorno ao normal** para evitar spam em oscilação.
-11. **Formatação monetária adaptativa** (2 casas para fiat, 6-8 para cripto) e
-    mensagens de erro acionáveis (par inválido × API fora × rate limit).
-12. **`/export` e `/restore`** da config em JSON, com schema versionado.
-13. **Histórico independente de threshold** — registrar histórico de qualquer par
-    consultado via `/quote`.
-14. **UI de clima configurável** (temperatura, UV, qualidade do ar, probabilidade
-    de chuva), portfólio cripto e exportação CSV/JSON do histórico.
-15. **Deploy idempotente** — script único (KV create, secrets, webhook, deploy) e
+7. **Mute por tipo de alerta** e quiet hours por categoria.
+8. **Histórico independente de threshold** — registrar histórico de qualquer par
+   consultado via `/quote`.
+9. **UI de clima configurável** (temperatura, UV, qualidade do ar, probabilidade
+   de chuva), portfólio cripto e exportação CSV/JSON do histórico.
+10. **`/restore` com schema versionado** e validação campo a campo (hoje aceita
+    qualquer JSON objeto e mescla com os defaults).
+11. **Deploy idempotente** — script único (KV create, secrets, webhook, deploy) e
     uso de `wrangler versions`/`rollback`.
 
 ## Observações
