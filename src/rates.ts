@@ -11,13 +11,21 @@ const CRYPTO: Record<string, string> = {
 export const SUPPORTED_CRYPTO = Object.keys(CRYPTO);
 
 export const SUPPORTED_FIAT = [
-  "USD", "BRL", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "CNY", "ARS",
+  "USD", "BRL", "EUR", "GBP", "JPY", "CHF", "CAD", "AUD", "CNY",
   "MXN", "HKD", "SGD", "KRW", "INR", "TRY", "ZAR", "NOK", "SEK", "DKK",
   "PLN", "CZK", "HUF", "RON", "NZD", "THB", "PHP", "IDR", "MYR", "ILS",
 ];
 
 export function isCrypto(symbol: string): boolean {
   return !!CRYPTO[symbol.toUpperCase()];
+}
+
+/** Par suportado: fiat/fiat ou cripto/fiat (base e quote conhecidos, distintos). */
+export function isSupportedPair(pair: string): boolean {
+  const [base, quote] = pair.toUpperCase().split("/");
+  if (!base || !quote || base === quote) return false;
+  if (CRYPTO[base]) return SUPPORTED_FIAT.includes(quote);
+  return SUPPORTED_FIAT.includes(base) && SUPPORTED_FIAT.includes(quote);
 }
 
 export async function fetchPrice(pair: string): Promise<number | null> {

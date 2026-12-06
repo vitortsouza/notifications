@@ -1,7 +1,7 @@
 import { loadConfig, saveConfig } from "./config";
 import { tgSend } from "./telegram";
 import { runHourly, runDaily } from "./jobs";
-import { fetchPrice, SUPPORTED_FIAT, SUPPORTED_CRYPTO } from "./rates";
+import { fetchPrice, SUPPORTED_FIAT, SUPPORTED_CRYPTO, isCrypto, isSupportedPair } from "./rates";
 import { fetchWeather } from "./weather";
 import { daysUntil, parseDate } from "./subs";
 import type { Env } from "./types";
@@ -248,9 +248,12 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
     }
     if (!pair.includes("/")) {
       const sym = pair.toUpperCase();
-      const isCrypto = ["BTC", "ETH", "BNB", "SOL", "XRP"].includes(sym);
-      pair = isCrypto ? `${sym}/USD` : `${sym}/BRL`;
+      pair = isCrypto(sym) ? `${sym}/USD` : `${sym}/BRL`;
       if (sym === "USD") pair = "USD/BRL";
+    }
+    if (!isSupportedPair(pair)) {
+      await reply(`Par ${pair.toUpperCase()} nao suportado. Use /currencies para ver os suportados.`);
+      return;
     }
     const v = await fetchPrice(pair);
     if (v === null) await reply("Nao foi possivel obter cotacao.");
@@ -265,8 +268,7 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
     }
     if (!pair.includes("/")) {
       const sym = pair.toUpperCase();
-      const isCrypto = ["BTC", "ETH", "BNB", "SOL", "XRP"].includes(sym);
-      pair = isCrypto ? `${sym}/USD` : `${sym}/BRL`;
+      pair = isCrypto(sym) ? `${sym}/USD` : `${sym}/BRL`;
       if (sym === "USD") pair = "USD/BRL";
     }
     pair = pair.toUpperCase();
@@ -312,6 +314,10 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
     }
     if (mode !== "up" && mode !== "down") {
       await reply("Modo deve ser up/down/clear/list");
+      return;
+    }
+    if (!isSupportedPair(key)) {
+      await reply(`Par ${key} nao suportado. Use /currencies para ver os suportados.`);
       return;
     }
     const vals: number[] = (toks.slice(3) as string[]).map((t) => Number(t));
