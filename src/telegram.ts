@@ -1,4 +1,5 @@
 import { fetchWithTimeout, sleep } from "./http";
+import { log, errorFields } from "./log";
 
 const MAX_MESSAGE_LENGTH = 4000;
 const MAX_ATTEMPTS = 3;
@@ -59,10 +60,10 @@ async function sendOnce(
         continue;
       }
       // 4xx (chat invalido, token invalido, texto invalido) nao adianta repetir
-      console.error("tgSend failed", res.status, body.slice(0, 300));
+      log("error", "tg_send_failed", { status: res.status, body: body.slice(0, 300) });
       return false;
     } catch (e) {
-      console.error("tgSend exception", e);
+      log("error", "tg_send_exception", errorFields(e));
       await sleep(500 * 2 ** attempt);
     }
   }
@@ -103,12 +104,12 @@ export async function tgEditMessage(
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      console.error("tgEditMessage failed", res.status, (await res.text().catch(() => "")).slice(0, 200));
+      log("error", "tg_edit_failed", { status: res.status, body: (await res.text().catch(() => "")).slice(0, 200) });
       return false;
     }
     return true;
   } catch (e) {
-    console.error("tgEditMessage exception", e);
+    log("error", "tg_edit_exception", errorFields(e));
     return false;
   }
 }
@@ -121,7 +122,7 @@ export async function tgAnswerCallback(token: string, callbackQueryId: string, t
       body: JSON.stringify({ callback_query_id: callbackQueryId, text }),
     });
   } catch (e) {
-    console.error("tgAnswerCallback exception", e);
+    log("error", "tg_answer_exception", errorFields(e));
   }
 }
 

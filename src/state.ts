@@ -1,4 +1,5 @@
 import type { HistoryEntry } from "./config";
+import { log, errorFields } from "./log";
 
 export const STATE_KEY = "state";
 export const STATE_BACKUP_KEY = "state:bak";
@@ -58,12 +59,12 @@ export async function loadState(kv: KVNamespace, legacy?: unknown): Promise<Runt
   if (raw) {
     const parsed = parseState(raw);
     if (parsed) return parsed;
-    console.error("state invalido no KV; tentando backup");
+    log("error", "state_invalid", {});
     const backup = await kv.get(STATE_BACKUP_KEY);
     if (backup) {
       const fromBackup = parseState(backup);
       if (fromBackup) {
-        console.warn("state restaurado a partir de state:bak");
+        log("warn", "state_restored", {});
         return fromBackup;
       }
     }

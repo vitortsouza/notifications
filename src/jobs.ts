@@ -6,6 +6,7 @@ import { tgSend } from "./telegram";
 import { loadState, saveState } from "./state";
 import type { Config } from "./config";
 import type { Env } from "./types";
+import { log, errorFields } from "./log";
 
 const MAX_HISTORY = 30;
 function isMuted(cfg: { mutedUntil?: number }): boolean {
@@ -68,7 +69,7 @@ export async function runHourly(env: Env): Promise<void> {
     const [pair, th] = entries[i];
     const price = prices[i];
     if (!price) {
-      console.error("sem cotacao (nem cache) para", pair);
+      log("error", "price_unavailable", { pair });
       continue;
     }
     const val = price.value;
@@ -115,7 +116,7 @@ export async function runHourly(env: Env): Promise<void> {
     const previousCooldown = state.cooldown[pair] ?? 0;
     const cooldownMs = Math.max(0, cfg.cooldownHours) * 60 * 60 * 1000;
     if (cooldownMs > 0 && now - previousCooldown < cooldownMs) {
-      console.log("cooldown ativo, alerta suprimido", pair);
+      log("info", "alert_cooldown", { pair });
       continue;
     }
     state.cooldown[pair] = now;
@@ -123,7 +124,7 @@ export async function runHourly(env: Env): Promise<void> {
     const text = msgs.join("\n") + (price.stale ? staleNote(price.ts, cfg.timezone) : "");
     if (!(await tgSend(token, cfg.chatId, text))) {
       state.cooldown[pair] = previousCooldown;
-      console.error("falha ao enviar alerta de cotacao", pair);
+      log("error", "rate_alert_send_failed", { pair });
     }
   }
 
@@ -176,7 +177,7 @@ export async function runDaily(env: Env): Promise<void> {
   for (const s of cfg.subs) {
     const d = daysUntil(s.date, cfg.timezone);
     if (!Number.isFinite(d)) {
-      console.error("data invalida em assinatura", s.name, s.date);
+      log("error", "invalid_sub_date", { name: s.name, date: s.date });
       continue;
     }
     if (d < 0) lines.push(`❌ ${s.name} expirou há ${-d} dia(s) (${s.date})`);
@@ -185,7 +186,7 @@ export async function runDaily(env: Env): Promise<void> {
   for (const b of cfg.bills) {
     const d = daysUntil(b.date, cfg.timezone);
     if (!Number.isFinite(d)) {
-      console.error("data invalida em conta", b.name, b.date);
+      log("error", "invalid_bill_date", { name: b.name, date: b.date });
       continue;
     }
     if (d < 0) lines.push(`❌ Conta ${b.name} venceu há ${-d} dia(s) (${b.date})`);
@@ -215,7 +216,7 @@ export async function runDaily(env: Env): Promise<void> {
     const header = cfg.dailySummaryEnabled ? "Resumo diario:" : "Assinaturas:";
     const sent = await tgSend(token, cfg.chatId, header + "\n" + lines.join("\n"));
     if (!sent) {
-      console.error("falha ao enviar resumo/assinaturas; tentara novamente na proxima execucao");
+      log("error", "summary_send_failed", {});
       return;
     }
   }

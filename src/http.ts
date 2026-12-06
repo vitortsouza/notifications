@@ -1,3 +1,4 @@
+import { log, errorFields } from "./log";
 export const HTTP_TIMEOUT_MS = 8000;
 
 export function sleep(ms: number): Promise<void> {
@@ -30,11 +31,11 @@ export async function fetchJsonWithRetry<T>(
         await sleep(400 * 2 ** attempt);
         continue;
       }
-      console.error("fetchJsonWithRetry: status", res.status, url);
+      log("error", "http_bad_status", { status: res.status, url });
       return null;
     } catch (e) {
       if (attempt === attempts - 1) {
-        console.error("fetchJsonWithRetry: exception", url, e);
+        log("error", "http_exception", { url, ...errorFields(e) });
         return null;
       }
       await sleep(400 * 2 ** attempt);

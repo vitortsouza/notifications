@@ -1,3 +1,4 @@
+import { log, errorFields } from "./log";
 export type Threshold = {
   up: number[];
   down: number[];
@@ -71,12 +72,12 @@ export async function loadConfig(kv: KVNamespace): Promise<Config> {
   const parsed = parseConfig(raw);
   if (parsed) return parsed;
 
-  console.error("config invalida no KV; tentando backup");
+  log("error", "config_invalid", {});
   const bak = await kv.get(BACKUP_KEY);
   if (bak) {
     const fromBackup = parseConfig(bak);
     if (fromBackup) {
-      console.warn("config restaurada a partir de config:bak");
+      log("warn", "config_restored", {});
       return fromBackup;
     }
   }
@@ -86,9 +87,9 @@ export async function loadConfig(kv: KVNamespace): Promise<Config> {
   try {
     await kv.put(`config:corrupt:${stamp}`, raw);
   } catch (e) {
-    console.error("falha ao preservar config corrompida", e);
+    log("error", "config_corrupt_preserve_failed", errorFields(e));
   }
-  console.error("backup invalido; usando defaults (config corrompida preservada em config:corrupt:*)");
+  log("error", "config_backup_invalid", {});
   return defaultConfig();
 }
 

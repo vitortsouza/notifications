@@ -1,4 +1,5 @@
 import { fetchJsonWithRetry } from "./http";
+import { log, errorFields } from "./log";
 
 const CRYPTO: Record<string, string> = {
   BTC: "bitcoin",
@@ -59,7 +60,7 @@ export async function fetchPrice(pair: string): Promise<number | null> {
       );
       const value = Number(fallback?.price);
       if (Number.isFinite(value) && value > 0) {
-        console.warn("usando fallback Binance para", pair);
+        log("warn", "fallback_binance", { pair });
         return value;
       }
     }
@@ -84,7 +85,7 @@ export async function fetchPrice(pair: string): Promise<number | null> {
   );
   const fromFallback = fallback?.rates?.[quote];
   if (typeof fromFallback === "number") {
-    console.warn("usando fallback open.er-api para", pair);
+    log("warn", "fallback_open_er_api", { pair });
     return fromFallback;
   }
   return null;
@@ -112,7 +113,7 @@ export async function getPrice(kv: KVNamespace, pair: string): Promise<PriceResu
         expirationTtl: PRICE_CACHE_TTL,
       });
     } catch (e) {
-      console.error("falha ao gravar cache de preco", pair, e);
+      log("error", "price_cache_write_failed", { pair, ...errorFields(e) });
     }
     return { value: live, ts: now, stale: false };
   }

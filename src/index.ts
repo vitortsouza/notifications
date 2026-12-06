@@ -6,6 +6,7 @@ import { SUPPORTED_FIAT, SUPPORTED_CRYPTO, isSupportedPair, getPrice, normalizeP
 import { fetchWeather } from "./weather";
 import { daysUntil, parseDate } from "./subs";
 import type { Env, TelegramUpdate } from "./types";
+import { log, errorFields } from "./log";
 
 export { Env };
 
@@ -68,7 +69,7 @@ export default {
           stale ? 503 : 200,
         );
       } catch (e) {
-        console.error("health check falhou", e);
+        log("error", "health_check_failed", errorFields(e));
         return json({ status: "error" }, 503);
       }
     }
@@ -79,11 +80,11 @@ export default {
       if (env.TELEGRAM_WEBHOOK_SECRET) {
         const received = request.headers.get("X-Telegram-Bot-Api-Secret-Token") ?? "";
         if (!safeEqual(received, env.TELEGRAM_WEBHOOK_SECRET)) {
-          console.warn("webhook rejected: invalid secret token");
+          log("warn", "webhook_rejected", {});
           return new Response("forbidden", { status: 403 });
         }
       } else {
-        console.warn("TELEGRAM_WEBHOOK_SECRET ausente: webhook aceita qualquer origem");
+        log("warn", "webhook_secret_missing", {});
       }
       let update: any = null;
       try {
@@ -94,7 +95,7 @@ export default {
       try {
         await handleUpdate(update, env);
       } catch (e) {
-        console.error("handleUpdate error", e);
+        log("error", "handle_update_failed", errorFields(e));
       }
       return new Response("ok");
     }
@@ -106,17 +107,17 @@ export default {
         try {
           await runHourly(env);
         } catch (e) {
-          console.error("runHourly failed", e);
+          log("error", "run_hourly_failed", errorFields(e));
         }
         try {
           await runDaily(env);
         } catch (e) {
-          console.error("runDaily failed", e);
+          log("error", "run_daily_failed", errorFields(e));
         }
         try {
           await env.CONFIG.put("heartbeat", String(Date.now()));
         } catch (e) {
-          console.error("falha ao gravar heartbeat", e);
+          log("error", "heartbeat_write_failed", errorFields(e));
         }
       })(),
     );
@@ -148,7 +149,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     return;
   }
   if (cfg.chatId !== chatId) {
-    console.log("ignored update from non-owner chat", chatId, "owner", cfg.chatId);
+    log("info", "update_from_non_owner", { chatId, owner: cfg.chatId });
     return;
   }
   if (cmd === "/start") {
