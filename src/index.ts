@@ -2,10 +2,10 @@ import { loadConfig, saveConfig, defaultConfig, type Config } from "./config";
 import { tgSend } from "./telegram";
 import { runHourly, runDaily, formatPrice } from "./jobs";
 import { loadState } from "./state";
-import { SUPPORTED_FIAT, SUPPORTED_CRYPTO, isCrypto, isSupportedPair, getPrice } from "./rates";
+import { SUPPORTED_FIAT, SUPPORTED_CRYPTO, isSupportedPair, getPrice, normalizePair } from "./rates";
 import { fetchWeather } from "./weather";
 import { daysUntil, parseDate } from "./subs";
-import type { Env } from "./types";
+import type { Env, TelegramUpdate } from "./types";
 
 export { Env };
 
@@ -97,7 +97,7 @@ export default {
   },
 };
 
-async function handleUpdate(update: any, env: Env): Promise<void> {
+async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
   const msg = update?.message;
   if (!msg) return;
   const chatId = msg.chat?.id;
@@ -275,16 +275,12 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
     return;
   }
   if (cmd === "/quote") {
-    let pair = text.split(/\s+/)[1];
-    if (!pair) {
+    const raw = text.split(/\s+/)[1];
+    if (!raw) {
       await reply("Uso: /quote <PAR ou MOEDA> (ex.: /quote USD/BRL ou /quote BTC)");
       return;
     }
-    if (!pair.includes("/")) {
-      const sym = pair.toUpperCase();
-      pair = isCrypto(sym) ? `${sym}/USD` : `${sym}/BRL`;
-      if (sym === "USD") pair = "USD/BRL";
-    }
+    const pair = normalizePair(raw);
     if (!isSupportedPair(pair)) {
       await reply(`Par ${pair.toUpperCase()} nao suportado. Use /currencies para ver os suportados.`);
       return;
@@ -299,17 +295,12 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
     return;
   }
   if (cmd === "/history") {
-    let pair = text.split(/\s+/)[1];
-    if (!pair) {
+    const raw = text.split(/\s+/)[1];
+    if (!raw) {
       await reply("Uso: /history <PAR ou MOEDA>");
       return;
     }
-    if (!pair.includes("/")) {
-      const sym = pair.toUpperCase();
-      pair = isCrypto(sym) ? `${sym}/USD` : `${sym}/BRL`;
-      if (sym === "USD") pair = "USD/BRL";
-    }
-    pair = pair.toUpperCase();
+    const pair = normalizePair(raw);
     const state = await loadState(env.CONFIG, cfg);
     const hist = state.history[pair] ?? [];
     if (!hist.length) {
@@ -359,7 +350,7 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
       await reply(`Par ${key} nao suportado. Use /currencies para ver os suportados.`);
       return;
     }
-    const vals: number[] = (toks.slice(3) as string[]).map((t) => Number(t));
+    const vals: number[] = toks.slice(3).map((t) => Number(t));
     if (!vals.length || vals.some((n) => !Number.isFinite(n) || n <= 0)) {
       await reply(
         `Informe pelo menos um valor numerico > 0. Ex.: /alert ${key} ${mode} ${mode === "up" ? "6.00" : "5.00"}`,

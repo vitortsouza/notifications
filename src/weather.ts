@@ -38,10 +38,3 @@ export async function fetchWeather(
     weatherCode: code,
   };
 }
-
-// backward compat
-export async function fetchRainToday(lat: number, lon: number) {
-  const w = await fetchWeather(lat, lon);
-  if (!w) return null;
-  return { rain: w.rain, amount: w.amount };
-}

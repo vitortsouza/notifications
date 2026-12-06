@@ -28,6 +28,15 @@ export function isSupportedPair(pair: string): boolean {
   return SUPPORTED_FIAT.includes(base) && SUPPORTED_FIAT.includes(quote);
 }
 
+/** Normaliza entrada do usuário: "btc" -> "BTC/USD", "usd" -> "USD/BRL". */
+export function normalizePair(input: string): string {
+  const pair = input.trim();
+  if (pair.includes("/")) return pair.toUpperCase();
+  const symbol = pair.toUpperCase();
+  if (symbol === "USD") return "USD/BRL";
+  return isCrypto(symbol) ? `${symbol}/USD` : `${symbol}/BRL`;
+}
+
 export async function fetchPrice(pair: string): Promise<number | null> {
   const [baseRaw, quoteRaw] = pair.toUpperCase().split("/");
   if (!baseRaw || !quoteRaw) return null;
@@ -74,9 +83,6 @@ export async function fetchPrice(pair: string): Promise<number | null> {
   }
   return null;
 }
-
-// backward compat
-export const fetchRate = fetchPrice;
 
 export type PriceResult = { value: number; ts: number; stale: boolean };
 
