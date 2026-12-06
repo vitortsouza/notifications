@@ -5,7 +5,9 @@ Bot do Telegram para alertas de câmbio (fiat + cripto), clima (chuva/tempestade
 ## Visão geral
 
 - Webhook do Telegram + cron único `0 * * * *` (UTC).
-- Configuração persistida em KV (namespace `CONFIG`).
+- Webhook autenticado via `secret_token` (header `X-Telegram-Bot-Api-Secret-Token`).
+- Chamadas externas com timeout (8s), retry com backoff e mensagens longas divididas em partes.
+- Configuração persistida em KV (namespace `CONFIG`) com backup automático em `config:bak`.
 - Timezone padrão `America/Sao_Paulo`; dias úteis calculados em código.
 - Dedup por transição para câmbio; clima notifica uma vez por dia por tipo.
 - Mute temporário, pause/resume, modo somente dias úteis.
@@ -35,10 +37,14 @@ npm run typecheck
    ```
    Copie os IDs para `wrangler.toml` (`id` e `preview_id`).
 
-2. Secret do bot:
+2. Secrets do bot:
    ```bash
    npx wrangler secret put TELEGRAM_BOT_TOKEN
+   npx wrangler secret put TELEGRAM_WEBHOOK_SECRET   # string aleatoria longa
    ```
+   O secret do webhook é opcional, mas **recomendado**: se existir, todo POST em
+   `/webhook` precisa enviar o header `X-Telegram-Bot-Api-Secret-Token` com o
+   mesmo valor, caso contrário recebe `403`.
 
 3. Dev local:
    ```bash
@@ -51,10 +57,14 @@ npm run typecheck
    npm run deploy
    ```
 
-5. Registrar webhook (uma vez):
+5. Registrar webhook (uma vez). Inclua `secret_token` igual ao secret configurado:
    ```bash
-   curl "https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://<worker>.workers.dev/webhook"
+   curl "https://api.telegram.org/bot<TOKEN>/setWebhook?url=https://<worker>.workers.dev/webhook&secret_token=<SECRET>"
    ```
+
+6. `chatId` é definido pelo primeiro `/start` e não pode mais ser trocado por outro
+   chat (proteção contra sequestro do bot). Para transferir, edite `chatId` no KV
+   manualmente ou remova a chave `config`.
 
 ## Comandos do bot
 
@@ -80,7 +90,8 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
 
 ## Moedas e criptos suportados
 
-- Fiat (Frankfurter): USD, BRL, EUR, GBP, JPY, CHF, CAD, AUD, CNY, ARS, MXN, HKD, SGD, KRW, INR, TRY, ZAR, NOK, SEK, DKK, PLN, CZK, HUF, RON, NZD, THB, PHP, IDR, MYR, ILS.
+- Fiat (Frankfurter): USD, BRL, EUR, GBP, JPY, CHF, CAD, AUD, CNY, MXN, HKD, SGD, KRW, INR, TRY, ZAR, NOK, SEK, DKK, PLN, CZK, HUF, RON, NZD, THB, PHP, IDR, MYR, ILS.
+  (`ARS` foi removido: o Frankfurter responde 404 para essa moeda.)
 - Cripto (CoinGecko): BTC, ETH, BNB, SOL, XRP.
 
 ## Arquitetura / arquivos
@@ -91,7 +102,8 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
 - `src/rates.ts` — `fetchPrice` (fiat + cripto), listas suportadas.
 - `src/weather.ts` — `fetchWeather` (chuva, tempestade, vento).
 - `src/subs.ts` — `daysUntil`, `isWeekend`, `localHour`, `localDate`, `parseDate`.
-- `src/telegram.ts` — `tgSend`, `tgSetWebhook`.
+- `src/http.ts` — `fetchWithTimeout`, `fetchJsonWithRetry` (timeout + backoff).
+- `src/telegram.ts` — `tgSend` (retry/chunking), `tgSetWebhook`.
 - `src/types.ts` — interface `Env`.
 - `wrangler.toml` — cron, KV binding, compatibility_date.
 
@@ -100,6 +112,25 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
 - Frankfurter (câmbio fiat, fixing diário): https://api.frankfurter.dev
 - CoinGecko (cripto, sem chave): https://api.coingecko.com
 - Open-Meteo (clima, uso não-comercial): https://api.open-meteo.com
+
+## Segurança e resiliência (implementado)
+
+- `POST /webhook` só é aceito com o header `X-Telegram-Bot-Api-Secret-Token`
+  correto quando `TELEGRAM_WEBHOOK_SECRET` está definido (comparação em tempo
+  constante). Sem o secret, o Worker loga um aviso e aceita qualquer origem.
+- `/start` só registra o `chatId` quando ainda não há dono; comandos de outros
+  chats são ignorados.
+- Todas as chamadas HTTP usam `AbortSignal.timeout(8000)`; cotação e clima fazem
+  até 2 tentativas com backoff em 429/5xx. O Telegram tenta até 3 vezes,
+  respeitando `retry_after`, e não repete erros 4xx permanentes.
+- Mensagens acima de 4000 caracteres são divididas em partes.
+- Validação de entrada: datas de calendário (rejeita `31-02-25`), latitude/
+  longitude, hora do resumo (0-23), limiar de vento, valores de `/alert` e
+  `/bill`, e pares de moeda suportados antes de gravar.
+- Backup automático da config: cada `saveConfig` copia a versão anterior para
+  `config:bak`; config inválida é restaurada do backup, e se o backup também
+  estiver inválido o conteúdo corrompido é preservado em `config:corrupt:<ts>`.
+- Deduplicação diária (clima/resumo) só é marcada depois de um envio confirmado.
 
 ## Configuração (KV)
 
@@ -140,30 +171,51 @@ curl -s https://notifications.sky-rel-9ae.workers.dev/health
 - Cron não dispara localmente: usar `curl "http://localhost:8787/__scheduled?cron=0+*+*+*+*"`.
 - Wrangler lento no `/mnt/c`: usar cópia em `/home/vitor` (ver Manutenção).
 - KV não atualiza: confirmar binding `CONFIG` no `wrangler.toml` e namespace ID.
+- Webhook retorna `403`: `TELEGRAM_WEBHOOK_SECRET` está definido mas o webhook foi
+  registrado sem `secret_token` (ou com valor diferente). Refaça o `setWebhook`.
+- `/start` não responde a um segundo chat: comportamento esperado (single-owner).
+- Config "resetou": verificar log `config invalida no KV`; a versão anterior está
+  em `config:bak` e a corrompida em `config:corrupt:*`.
 
-## Possíveis melhorias futuras
+## Melhorias pendentes (não críticas, não implementadas)
 
-- Alertas intraday (trocar Frankfurter por fonte intraday).
-- Clima severo via WeatherAPI.com (compartilhar bot).
-- Multi-chat (suporte a vários chatIds).
-- Histórico gráfico / exportação.
-- Lembretes genéricos com recorrência.
-- Comando `/mute` por tipo de alerta.
+Itens de estabilidade/segurança críticos já foram aplicados (ver seção
+"Segurança e resiliência"). O que segue é backlog priorizado por valor.
 
-### Sugestões ranqueadas (maior valor primeiro)
+### Curto prazo
 
-1. Cooldown/re-arm e alertas de retorno ao normal — evita spam e avisa quando volta ao normal.
-2. Teclados inline (botões) para pause/mute/toggles — melhor UX no Telegram.
-3. Horário de silêncio (quiet hours) além do mute manual.
-4. Resumo diário consolidado em uma única mensagem.
-5. Tendência 7 dias nas cotações (variação %) no resumo.
-6. Limiares de clima configuráveis (temperatura, UV, qualidade do ar, probabilidade de chuva).
-7. Portfólio cripto (quantidades) com valor total diário.
-8. Exportação de histórico (CSV/JSON).
-9. Fallback de fontes de cotação (robustez).
-10. Suporte a múltiplos chats/canais com config por chat.
-11. Backup/restore da config (export/import JSON).
-12. Monitoramento de saúde (uptime) e alerta se o cron falhar.
+1. **Heartbeat / watchdog do cron** — gravar `heartbeat` no KV a cada execução,
+   `/health` validar o frescor (< 2h) e alertar o dono se o cron parar. Hoje uma
+   falha silenciosa do trigger/token só é percebida por ausência de mensagens.
+2. **Observabilidade** — habilitar `[observability]` no `wrangler.toml` e
+   padronizar logs estruturados (`command`, `pair`, `duration`, `chatId` mascarado).
+3. **Atomicidade da config** — toda a config vive numa chave KV e o ciclo
+   cron/comando é read-modify-write. Durable Object (ou D1) elimina lost updates;
+   alternativa paliativa é separar estado (`history`/`lastValue`) do restante.
+4. **Fallback de provedores de cotação** — fiat: `open.er-api.com`; cripto:
+   `api.binance.com/api/v3/ticker/price`. Guardar último valor válido com timestamp
+   e avisar "dado de HH:mm" quando a fonte falhar.
+5. **Testes e CI** — Vitest + `wrangler unstable_dev`, GitHub Actions com
+   `typecheck` + `test` + deploy; `.nvmrc` e script `test` no `package.json`.
+6. **Registry de comandos** — substituir a cadeia de `if` em `handleUpdate` por um
+   mapa `command -> handler`; tipar `TelegramUpdate` (hoje `any`).
+
+### Evolução
+
+7. **Multi-chat / allowlist** com config por chat (`cfg:{chatId}`).
+8. **Teclados inline** para toggles, mute e confirmação de operações destrutivas
+   (`/alert clear`, `/bill remove`).
+9. **Quiet hours** (janela noturna automática) e mute por tipo de alerta.
+10. **Cooldown/re-arm + aviso de retorno ao normal** para evitar spam em oscilação.
+11. **Formatação monetária adaptativa** (2 casas para fiat, 6-8 para cripto) e
+    mensagens de erro acionáveis (par inválido × API fora × rate limit).
+12. **`/export` e `/restore`** da config em JSON, com schema versionado.
+13. **Histórico independente de threshold** — registrar histórico de qualquer par
+    consultado via `/quote`.
+14. **UI de clima configurável** (temperatura, UV, qualidade do ar, probabilidade
+    de chuva), portfólio cripto e exportação CSV/JSON do histórico.
+15. **Deploy idempotente** — script único (KV create, secrets, webhook, deploy) e
+    uso de `wrangler versions`/`rollback`.
 
 ## Observações
 
