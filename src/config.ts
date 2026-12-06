@@ -93,8 +93,9 @@ export async function loadConfig(kv: KVNamespace): Promise<Config> {
 }
 
 export async function saveConfig(kv: KVNamespace, c: Config): Promise<void> {
-  // Mantem a versao anterior para recuperacao em caso de escrita parcial/corrupcao.
+  // Mantem a versao anterior para recuperacao. Nunca sobrescreve um backup
+  // valido com conteudo corrompido (caso o load tenha restaurado do backup).
   const previous = await kv.get(CONFIG_KEY);
-  if (previous) await kv.put(BACKUP_KEY, previous);
+  if (previous && parseConfig(previous)) await kv.put(BACKUP_KEY, previous);
   await kv.put(CONFIG_KEY, JSON.stringify(c));
 }
