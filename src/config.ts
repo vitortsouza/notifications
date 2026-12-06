@@ -28,6 +28,7 @@ export type Config = {
   quietEnabled: boolean;
   quietStart: number;
   quietEnd: number;
+  cooldownHours: number;
 };
 
 export const defaultConfig = (): Config => ({
@@ -47,6 +48,7 @@ export const defaultConfig = (): Config => ({
   quietEnabled: false,
   quietStart: 22,
   quietEnd: 7,
+  cooldownHours: 6,
 });
 
 const CONFIG_KEY = "config";

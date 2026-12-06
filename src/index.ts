@@ -147,6 +147,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         "/bill add <nome> <DD-MM-YY> [valor] | remove | list",
         "/daily on|off [hora] - resumo diario",
         "/quiet on [inicio] [fim] | off - horario de silencio (ex.: /quiet on 22 7)",
+        "/cooldown <horas> - intervalo minimo entre alertas do mesmo par (padrao 6h).",
         "/export - exporta a configuracao em JSON",
         "/restore <json> - restaura a configuracao (use o JSON do /export)",
         "/notify - teste",
@@ -158,7 +159,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     const simNao = (b: boolean) => (b ? "sim" : "nao");
     const muted = cfg.mutedUntil && Date.now() < cfg.mutedUntil ? new Date(cfg.mutedUntil).toISOString() : "nao";
     await reply(
-      `Pausado: ${simNao(cfg.paused)}\nFuso: ${cfg.timezone}\nDias uteis: ${simNao(cfg.weekdaysOnly)}\nChuva: ${simNao(cfg.rainEnabled)}\nTempestade: ${simNao(cfg.stormEnabled)}\nChuva forte: ${simNao(cfg.heavyRainEnabled)}\nVento: ${simNao(cfg.windEnabled)} (>=${cfg.windThreshold} km/h)\nMute ate: ${muted}\nResumo diario: ${simNao(cfg.dailySummaryEnabled)} (${cfg.dailySummaryHour}h)\nSilencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"}\nRegiao: ${cfg.region ? cfg.region.lat + "," + cfg.region.lon : "-"}\nLimiares: ${Object.keys(cfg.thresholds).join(", ") || "-"}\nAssinaturas: ${cfg.subs.length}\nContas: ${cfg.bills.length}`,
+      `Pausado: ${simNao(cfg.paused)}\nFuso: ${cfg.timezone}\nDias uteis: ${simNao(cfg.weekdaysOnly)}\nChuva: ${simNao(cfg.rainEnabled)}\nTempestade: ${simNao(cfg.stormEnabled)}\nChuva forte: ${simNao(cfg.heavyRainEnabled)}\nVento: ${simNao(cfg.windEnabled)} (>=${cfg.windThreshold} km/h)\nMute ate: ${muted}\nResumo diario: ${simNao(cfg.dailySummaryEnabled)} (${cfg.dailySummaryHour}h)\nSilencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"}\nCooldown: ${cfg.cooldownHours}h\nRegiao: ${cfg.region ? cfg.region.lat + "," + cfg.region.lon : "-"}\nLimiares: ${Object.keys(cfg.thresholds).join(", ") || "-"}\nAssinaturas: ${cfg.subs.length}\nContas: ${cfg.bills.length}`,
     );
     return;
   }
@@ -513,6 +514,22 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     await reply(
       `Horario de silencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"}. Use /quiet on [inicio] [fim] | off`,
     );
+    return;
+  }
+  if (cmd === "/cooldown") {
+    const arg = text.split(/\s+/)[1];
+    if (arg === undefined) {
+      await reply(`Cooldown atual: ${cfg.cooldownHours}h. Use /cooldown <0-168> (0 desativa).`);
+      return;
+    }
+    const hours = Number(arg);
+    if (!Number.isInteger(hours) || hours < 0 || hours > 168) {
+      await reply("Valor invalido. Use /cooldown <0-168> (0 desativa).");
+      return;
+    }
+    cfg.cooldownHours = hours;
+    await saveConfig(env.CONFIG, cfg);
+    await reply(`Cooldown definido: ${hours}h.`);
     return;
   }
   if (cmd === "/export") {

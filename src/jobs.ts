@@ -7,9 +7,7 @@ import { loadState, saveState } from "./state";
 import type { Config } from "./config";
 import type { Env } from "./types";
 
-const COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const MAX_HISTORY = 30;
-
 function isMuted(cfg: { mutedUntil?: number }): boolean {
   return !!cfg.mutedUntil && Date.now() < cfg.mutedUntil;
 }
@@ -100,7 +98,8 @@ export async function runHourly(env: Env): Promise<void> {
 
     const now = Date.now();
     const previousCooldown = state.cooldown[pair] ?? 0;
-    if (now - previousCooldown < COOLDOWN_MS) {
+    const cooldownMs = Math.max(0, cfg.cooldownHours) * 60 * 60 * 1000;
+    if (cooldownMs > 0 && now - previousCooldown < cooldownMs) {
       console.log("cooldown ativo, alerta suprimido", pair);
       continue;
     }
