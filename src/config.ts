@@ -13,6 +13,9 @@ export type Config = {
   chatId?: number;
   paused: boolean;
   mutedUntil?: number;
+  muteRatesUntil?: number;
+  muteWeatherUntil?: number;
+  muteRemindersUntil?: number;
   timezone: string;
   weekdaysOnly: boolean;
   region?: { lat: number; lon: number };
@@ -195,6 +198,10 @@ export function sanitizeConfig(input: unknown, chatId: number): Config {
         cfg.bills.push(bill);
       }
     }
+  }
+  for (const key of ["mutedUntil", "muteRatesUntil", "muteWeatherUntil", "muteRemindersUntil"] as const) {
+    const value = c[key];
+    if (typeof value === "number" && Number.isFinite(value)) cfg[key] = value;
   }
   return cfg;
 }

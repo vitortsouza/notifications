@@ -43,6 +43,40 @@ function toggleText(cfg: Config): string {
   ].join("\n");
 }
 
+const MUTE_SCOPES: Record<string, "all" | "rates" | "weather" | "reminders"> = {
+  all: "all",
+  tudo: "all",
+  rates: "rates",
+  cambio: "rates",
+  weather: "weather",
+  clima: "weather",
+  reminders: "reminders",
+  lembretes: "reminders",
+};
+
+function parseDurationMs(arg?: string): number | null {
+  if (!arg) return 60 * 60 * 1000;
+  const m = arg.match(/^(\d+)\s*(m|h|d)?$/i);
+  if (!m) return null;
+  const n = parseInt(m[1], 10);
+  const unit = (m[2] || "m").toLowerCase();
+  if (unit === "h") return n * 60 * 60 * 1000;
+  if (unit === "d") return n * 24 * 60 * 60 * 1000;
+  return n * 60 * 1000;
+}
+
+function fmtMute(ts?: number): string {
+  if (!ts || Date.now() >= ts) return "-";
+  return new Date(ts).toISOString().slice(11, 16) + "Z";
+}
+
+function muteTargets(cfg: Config, scope: "all" | "rates" | "weather" | "reminders") {
+  if (scope === "all") return [cfg, "mutedUntil"] as const;
+  if (scope === "rates") return [cfg, "muteRatesUntil"] as const;
+  if (scope === "weather") return [cfg, "muteWeatherUntil"] as const;
+  return [cfg, "muteRemindersUntil"] as const;
+}
+
 /** Comparação em tempo constante para evitar timing attacks no secret do webhook. */
 function safeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
@@ -166,7 +200,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         "/status - estado atual",
         "/toggles - botoes para pausar/alternar alertas",
         "/pause /resume",
-        "/mute [duracao] /unmute - silenciar (ex.: /mute 2h, /mute 30m)",
+        "/mute [all|rates|weather|reminders] [duracao] /unmute [escopo] - silenciar (ex.: /mute 2h, /mute clima 30m)",
         "/region <lat>,<lon> - regiao para clima",
         "/alert <PAR> up <v...> | down <v...> | clear | list",
         "  ex.: /alert USD/BRL up 6.00 | /alert list",
@@ -193,11 +227,10 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
   }
   if (cmd === "/status") {
     const simNao = (b: boolean) => (b ? "sim" : "nao");
-    const muted = cfg.mutedUntil && Date.now() < cfg.mutedUntil ? new Date(cfg.mutedUntil).toISOString() : "nao";
     await reply(
       [
         "📊 Estado",
-        `Pausado: ${simNao(cfg.paused)} | Mute ate: ${muted}`,
+        `Pausado: ${simNao(cfg.paused)} | Mute: all ${fmtMute(cfg.mutedUntil)} | cambio ${fmtMute(cfg.muteRatesUntil)} | clima ${fmtMute(cfg.muteWeatherUntil)} | lembretes ${fmtMute(cfg.muteRemindersUntil)}`,
         `Fuso: ${cfg.timezone} | Dias uteis: ${simNao(cfg.weekdaysOnly)}`,
         `Silencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"} | Cooldown: ${cfg.cooldownHours}h`,
         "",
@@ -229,25 +262,38 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     return;
   }
   if (cmd === "/mute") {
-    const arg = text.split(/\s+/)[1];
-    let ms = 60 * 60 * 1000;
-    if (arg) {
-      const m = arg.match(/^(\d+)\s*(m|h|d)?$/i);
-      if (m) {
-        const n = parseInt(m[1], 10);
-        const unit = (m[2] || "m").toLowerCase();
-        if (unit === "h") ms = n * 60 * 60 * 1000;
-        else if (unit === "d") ms = n * 24 * 60 * 60 * 1000;
-        else ms = n * 60 * 1000;
-      }
+    const toks = text.split(/\s+/);
+    const first = toks[1]?.toLowerCase();
+    let scope: "all" | "rates" | "weather" | "reminders" = "all";
+    let durationArg = first;
+    if (first && MUTE_SCOPES[first]) {
+      scope = MUTE_SCOPES[first];
+      durationArg = toks[2];
     }
-    cfg.mutedUntil = Date.now() + ms;
+    const ms = parseDurationMs(durationArg);
+    if (ms === null) {
+      await reply("Duracao invalida. Use /mute [all|rates|weather|reminders] <30m|2h|1d>.");
+      return;
+    }
+    const [target, key] = muteTargets(cfg, scope);
+    target[key] = Date.now() + ms;
     await saveConfig(env.CONFIG, cfg);
-    await reply(`Silenciado por ${Math.round(ms / 60000)} min.`);
+    await reply(`Silenciado (${scope}) por ${Math.round(ms / 60000)} min.`);
     return;
   }
   if (cmd === "/unmute") {
+    const arg = text.split(/\s+/)[1]?.toLowerCase();
+    if (arg && MUTE_SCOPES[arg]) {
+      const [target, key] = muteTargets(cfg, MUTE_SCOPES[arg]);
+      target[key] = undefined;
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Notificacoes reativadas (${MUTE_SCOPES[arg]}).`);
+      return;
+    }
     cfg.mutedUntil = undefined;
+    cfg.muteRatesUntil = undefined;
+    cfg.muteWeatherUntil = undefined;
+    cfg.muteRemindersUntil = undefined;
     await saveConfig(env.CONFIG, cfg);
     await reply("Notificacoes reativadas.");
     return;
