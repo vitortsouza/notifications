@@ -1,0 +1,44 @@
+export const HTTP_TIMEOUT_MS = 8000;
+
+export function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** fetch com timeout (evita travar o cron em provedores lentos). */
+export async function fetchWithTimeout(
+  input: string,
+  init: RequestInit = {},
+  timeoutMs = HTTP_TIMEOUT_MS,
+): Promise<Response> {
+  return fetch(input, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+}
+
+/**
+ * GET + parse JSON com retry e backoff em 429/5xx e falhas de rede.
+ * Retorna null em erro definitivo ou após esgotar as tentativas.
+ */
+export async function fetchJsonWithRetry<T>(
+  url: string,
+  attempts = 2,
+  timeoutMs = HTTP_TIMEOUT_MS,
+): Promise<T | null> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      const res = await fetchWithTimeout(url, {}, timeoutMs);
+      if (res.ok) return (await res.json()) as T;
+      if (res.status === 429 || res.status >= 500) {
+        await sleep(400 * 2 ** attempt);
+        continue;
+      }
+      console.error("fetchJsonWithRetry: status", res.status, url);
+      return null;
+    } catch (e) {
+      if (attempt === attempts - 1) {
+        console.error("fetchJsonWithRetry: exception", url, e);
+        return null;
+      }
+      await sleep(400 * 2 ** attempt);
+    }
+  }
+  return null;
+}

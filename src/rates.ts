@@ -1,3 +1,5 @@
+import { fetchJsonWithRetry } from "./http";
+
 const CRYPTO: Record<string, string> = {
   BTC: "bitcoin",
   ETH: "ethereum",
@@ -25,31 +27,19 @@ export async function fetchPrice(pair: string): Promise<number | null> {
   const quote = quoteRaw.trim();
 
   if (CRYPTO[base]) {
-    try {
-      const id = CRYPTO[base];
-      const vs = quote.toLowerCase();
-      const res = await fetch(
-        `https://api.coingecko.com/api/v3/simple/price?ids=${id}&vs_currencies=${vs}`,
-      );
-      if (!res.ok) return null;
-      const data = (await res.json()) as Record<string, Record<string, number>>;
-      return data?.[id]?.[vs] ?? null;
-    } catch {
-      return null;
-    }
+    const id = CRYPTO[base];
+    const vs = quote.toLowerCase();
+    const data = await fetchJsonWithRetry<Record<string, Record<string, number>>>(
+      `https://api.coingecko.com/api/v3/simple/price?ids=${id}&vs_currencies=${vs}`,
+    );
+    return data?.[id]?.[vs] ?? null;
   }
 
   // fiat via Frankfurter
-  try {
-    const res = await fetch(
-      `https://api.frankfurter.dev/v1/latest?base=${base}&symbols=${quote}`,
-    );
-    if (!res.ok) return null;
-    const data = (await res.json()) as { rates?: Record<string, number> };
-    return data.rates?.[quote] ?? null;
-  } catch {
-    return null;
-  }
+  const data = await fetchJsonWithRetry<{ rates?: Record<string, number> }>(
+    `https://api.frankfurter.dev/v1/latest?base=${base}&symbols=${quote}`,
+  );
+  return data?.rates?.[quote] ?? null;
 }
 
 // backward compat
