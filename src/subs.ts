@@ -1,6 +1,15 @@
+function parseIsoUtc(dateStr: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const t = Date.parse(dateStr + "T00:00:00Z");
+  if (Number.isNaN(t)) return null;
+  // Date.parse aceita overflow (2025-02-31 vira 03-03); exige round-trip exato.
+  if (new Date(t).toISOString().slice(0, 10) !== dateStr) return null;
+  return t;
+}
+
 export function daysUntil(dateStr: string, tz: string): number {
-  const target = Date.parse(dateStr + "T00:00:00Z");
-  if (Number.isNaN(target)) return NaN;
+  const target = parseIsoUtc(dateStr);
+  if (target === null) return NaN;
   const fmt = new Intl.DateTimeFormat("en-CA", {
     timeZone: tz,
     year: "numeric",
