@@ -25,6 +25,9 @@ export type Config = {
   bills: Bill[];
   dailySummaryEnabled: boolean;
   dailySummaryHour: number;
+  quietEnabled: boolean;
+  quietStart: number;
+  quietEnd: number;
 };
 
 export const defaultConfig = (): Config => ({
@@ -41,6 +44,9 @@ export const defaultConfig = (): Config => ({
   bills: [],
   dailySummaryEnabled: false,
   dailySummaryHour: 9,
+  quietEnabled: false,
+  quietStart: 22,
+  quietEnd: 7,
 });
 
 const CONFIG_KEY = "config";

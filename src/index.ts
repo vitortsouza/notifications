@@ -1,4 +1,4 @@
-import { loadConfig, saveConfig } from "./config";
+import { loadConfig, saveConfig, defaultConfig, type Config } from "./config";
 import { tgSend } from "./telegram";
 import { runHourly, runDaily, formatPrice } from "./jobs";
 import { loadState } from "./state";
@@ -146,6 +146,9 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
         "/subs add <nome> <DD-MM-YY> | remove | list",
         "/bill add <nome> <DD-MM-YY> [valor] | remove | list",
         "/daily on|off [hora] - resumo diario",
+        "/quiet on [inicio] [fim] | off - horario de silencio (ex.: /quiet on 22 7)",
+        "/export - exporta a configuracao em JSON",
+        "/restore <json> - restaura a configuracao (use o JSON do /export)",
         "/notify - teste",
       ].join("\n"),
     );
@@ -155,7 +158,7 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
     const simNao = (b: boolean) => (b ? "sim" : "nao");
     const muted = cfg.mutedUntil && Date.now() < cfg.mutedUntil ? new Date(cfg.mutedUntil).toISOString() : "nao";
     await reply(
-      `Pausado: ${simNao(cfg.paused)}\nFuso: ${cfg.timezone}\nDias uteis: ${simNao(cfg.weekdaysOnly)}\nChuva: ${simNao(cfg.rainEnabled)}\nTempestade: ${simNao(cfg.stormEnabled)}\nChuva forte: ${simNao(cfg.heavyRainEnabled)}\nVento: ${simNao(cfg.windEnabled)} (>=${cfg.windThreshold} km/h)\nMute ate: ${muted}\nResumo diario: ${simNao(cfg.dailySummaryEnabled)} (${cfg.dailySummaryHour}h)\nRegiao: ${cfg.region ? cfg.region.lat + "," + cfg.region.lon : "-"}\nLimiares: ${Object.keys(cfg.thresholds).join(", ") || "-"}\nAssinaturas: ${cfg.subs.length}\nContas: ${cfg.bills.length}`,
+      `Pausado: ${simNao(cfg.paused)}\nFuso: ${cfg.timezone}\nDias uteis: ${simNao(cfg.weekdaysOnly)}\nChuva: ${simNao(cfg.rainEnabled)}\nTempestade: ${simNao(cfg.stormEnabled)}\nChuva forte: ${simNao(cfg.heavyRainEnabled)}\nVento: ${simNao(cfg.windEnabled)} (>=${cfg.windThreshold} km/h)\nMute ate: ${muted}\nResumo diario: ${simNao(cfg.dailySummaryEnabled)} (${cfg.dailySummaryHour}h)\nSilencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"}\nRegiao: ${cfg.region ? cfg.region.lat + "," + cfg.region.lon : "-"}\nLimiares: ${Object.keys(cfg.thresholds).join(", ") || "-"}\nAssinaturas: ${cfg.subs.length}\nContas: ${cfg.bills.length}`,
     );
     return;
   }
@@ -488,6 +491,61 @@ async function handleUpdate(update: any, env: Env): Promise<void> {
       return;
     }
     await reply("Uso: /daily on [hora] | off");
+    return;
+  }
+  if (cmd === "/quiet") {
+    const toks = text.split(/\s+/);
+    const arg = toks[1];
+    if (arg === "off") {
+      cfg.quietEnabled = false;
+      await saveConfig(env.CONFIG, cfg);
+      await reply("Horario de silencio desativado.");
+      return;
+    }
+    if (arg === "on") {
+      const start = toks[2] !== undefined ? Number(toks[2]) : cfg.quietStart;
+      const end = toks[3] !== undefined ? Number(toks[3]) : cfg.quietEnd;
+      if (
+        !Number.isInteger(start) || start < 0 || start > 23 ||
+        !Number.isInteger(end) || end < 0 || end > 23
+      ) {
+        await reply("Horas invalidas. Use /quiet on <0-23> <0-23> (ex.: /quiet on 22 7).");
+        return;
+      }
+      cfg.quietEnabled = true;
+      cfg.quietStart = start;
+      cfg.quietEnd = end;
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Horario de silencio: ${start}h-${end}h.`);
+      return;
+    }
+    await reply(
+      `Horario de silencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"}. Use /quiet on [inicio] [fim] | off`,
+    );
+    return;
+  }
+  if (cmd === "/export") {
+    await reply(JSON.stringify(cfg, null, 2));
+    return;
+  }
+  if (cmd === "/restore") {
+    const payload = text.slice(text.indexOf(" ") + 1).trim();
+    if (!payload.startsWith("{")) {
+      await reply("Uso: /restore <json do /export>");
+      return;
+    }
+    try {
+      const parsed = JSON.parse(payload) as Partial<Config>;
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("payload invalido");
+      }
+      // Nao permite trocar o dono do bot via restore.
+      const restored: Config = { ...defaultConfig(), ...parsed, chatId };
+      await saveConfig(env.CONFIG, restored);
+      await reply("Configuracao restaurada.");
+    } catch (e) {
+      await reply("JSON invalido: " + (e instanceof Error ? e.message : "erro"));
+    }
     return;
   }
   if (cmd === "/notify") {

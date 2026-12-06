@@ -4,6 +4,7 @@ import { fetchWeather } from "./weather";
 import { daysUntil, isWeekend, localHour, localDate } from "./subs";
 import { tgSend } from "./telegram";
 import { loadState, saveState } from "./state";
+import type { Config } from "./config";
 import type { Env } from "./types";
 
 const COOLDOWN_MS = 6 * 60 * 60 * 1000;
@@ -11,6 +12,14 @@ const MAX_HISTORY = 30;
 
 function isMuted(cfg: { mutedUntil?: number }): boolean {
   return !!cfg.mutedUntil && Date.now() < cfg.mutedUntil;
+}
+
+export function isQuietHours(cfg: Config): boolean {
+  if (!cfg.quietEnabled) return false;
+  if (cfg.quietStart === cfg.quietEnd) return false;
+  const hour = localHour(cfg.timezone);
+  if (cfg.quietStart < cfg.quietEnd) return hour >= cfg.quietStart && hour < cfg.quietEnd;
+  return hour >= cfg.quietStart || hour < cfg.quietEnd;
 }
 
 export function formatPrice(value: number): string {
@@ -36,6 +45,7 @@ export async function runHourly(env: Env): Promise<void> {
 
   const token = env.TELEGRAM_BOT_TOKEN;
   const today = localDate(cfg.timezone);
+  const quiet = isQuietHours(cfg);
 
   // Coleta cotações em paralelo (evita 1 await sequencial por par).
   const entries = Object.entries(cfg.thresholds);
@@ -86,6 +96,7 @@ export async function runHourly(env: Env): Promise<void> {
     state.lastValue[pair] = val;
 
     if (!msgs.length) continue;
+    if (quiet) continue;
 
     const now = Date.now();
     const previousCooldown = state.cooldown[pair] ?? 0;
@@ -106,22 +117,22 @@ export async function runHourly(env: Env): Promise<void> {
   if (cfg.region) {
     const w = await fetchWeather(cfg.region.lat, cfg.region.lon);
     if (w) {
-      if (cfg.rainEnabled && w.rain && state.lastNotified["weather:rain"] !== today) {
+      if (cfg.rainEnabled && w.rain && !quiet && state.lastNotified["weather:rain"] !== today) {
         if (await tgSend(token, cfg.chatId, `🌧️ Chuva prevista hoje (${w.amount.toFixed(1)} mm).`)) {
           state.lastNotified["weather:rain"] = today;
         }
       }
-      if (cfg.stormEnabled && w.storm && state.lastNotified["weather:storm"] !== today) {
+      if (cfg.stormEnabled && w.storm && !quiet && state.lastNotified["weather:storm"] !== today) {
         if (await tgSend(token, cfg.chatId, `⛈️ Tempestade prevista hoje (codigo ${w.weatherCode}).`)) {
           state.lastNotified["weather:storm"] = today;
         }
       }
-      if (cfg.heavyRainEnabled && w.heavyRain && state.lastNotified["weather:heavy"] !== today) {
+      if (cfg.heavyRainEnabled && w.heavyRain && !quiet && state.lastNotified["weather:heavy"] !== today) {
         if (await tgSend(token, cfg.chatId, `🌊 Chuva forte prevista hoje (${w.amount.toFixed(1)} mm).`)) {
           state.lastNotified["weather:heavy"] = today;
         }
       }
-      if (cfg.windEnabled && w.wind >= cfg.windThreshold && state.lastNotified["weather:wind"] !== today) {
+      if (cfg.windEnabled && w.wind >= cfg.windThreshold && !quiet && state.lastNotified["weather:wind"] !== today) {
         if (await tgSend(token, cfg.chatId, `💨 Vento forte previsto hoje (${w.wind.toFixed(0)} km/h).`)) {
           state.lastNotified["weather:wind"] = today;
         }
@@ -137,6 +148,7 @@ export async function runDaily(env: Env): Promise<void> {
   if (cfg.paused || !cfg.chatId) return;
   if (isMuted(cfg)) return;
   if (cfg.weekdaysOnly && isWeekend(cfg.timezone)) return;
+  if (isQuietHours(cfg)) return;
 
   const targetHour = cfg.dailySummaryEnabled ? cfg.dailySummaryHour : 9;
   if (localHour(cfg.timezone) !== targetHour) return;
