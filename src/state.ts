@@ -21,6 +21,8 @@ export type RuntimeState = {
   cooldown: Record<string, number>;
   /** Dedup diário de clima/resumo: chave lógica -> data local (YYYY-MM-DD). */
   lastNotified: Record<string, string>;
+  /** Alertas de cotação retidos durante o silêncio noturno, por par. */
+  pendingAlerts: Record<string, string[]>;
 };
 
 export const defaultState = (): RuntimeState => ({
@@ -29,6 +31,7 @@ export const defaultState = (): RuntimeState => ({
   above: {},
   cooldown: {},
   lastNotified: {},
+  pendingAlerts: {},
 });
 
 function parseState(raw: string): RuntimeState | null {
@@ -44,6 +47,7 @@ function parseState(raw: string): RuntimeState | null {
       above: p.above ?? {},
       cooldown: p.cooldown ?? {},
       lastNotified: p.lastNotified ?? {},
+      pendingAlerts: p.pendingAlerts ?? {},
     };
   } catch {
     return null;

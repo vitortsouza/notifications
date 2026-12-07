@@ -33,6 +33,12 @@ export type Config = {
   quietStart: number;
   quietEnd: number;
   cooldownHours: number;
+  /** Antecedencia (dias) dos lembretes de assinaturas/contas. */
+  remindDays: number;
+  weeklySummaryEnabled: boolean;
+  weeklySummaryHour: number;
+  /** Marca a migracao que liga o silencio noturno em configs antigas. */
+  quietMigrated?: boolean;
 };
 
 export const defaultConfig = (): Config => ({
@@ -49,10 +55,14 @@ export const defaultConfig = (): Config => ({
   bills: [],
   dailySummaryEnabled: false,
   dailySummaryHour: 9,
-  quietEnabled: false,
+  quietEnabled: true,
   quietStart: 22,
   quietEnd: 7,
   cooldownHours: 6,
+  remindDays: 7,
+  weeklySummaryEnabled: false,
+  weeklySummaryHour: 18,
+  quietMigrated: true,
 });
 
 const CONFIG_KEY = "config";
@@ -73,7 +83,29 @@ export async function loadConfig(kv: KVNamespace): Promise<Config> {
   if (!raw) return defaultConfig();
 
   const parsed = parseConfig(raw);
-  if (parsed) return parsed;
+  if (parsed) {
+    // Migracao unica: configs antigas tinham silencio noturno desligado por
+    // padrao, o que gerava alertas de madrugada. Liga 22h-07h uma unica vez.
+    let migrated = true;
+    try {
+      migrated = (JSON.parse(raw) as { quietMigrated?: boolean }).quietMigrated === true;
+    } catch {
+      migrated = true;
+    }
+    if (!migrated) {
+      parsed.quietEnabled = true;
+      parsed.quietStart = 22;
+      parsed.quietEnd = 7;
+      parsed.quietMigrated = true;
+      try {
+        await saveConfig(kv, parsed);
+        log("info", "quiet_migration_applied", {});
+      } catch (e) {
+        log("error", "quiet_migration_failed", errorFields(e));
+      }
+    }
+    return parsed;
+  }
 
   log("error", "config_invalid", {});
   const bak = await kv.get(BACKUP_KEY);
@@ -155,6 +187,13 @@ export function sanitizeConfig(input: unknown, chatId: number): Config {
       typeof c.cooldownHours === "number" && Number.isInteger(c.cooldownHours) && c.cooldownHours >= 0 && c.cooldownHours <= 168
         ? c.cooldownHours
         : base.cooldownHours,
+    remindDays:
+      typeof c.remindDays === "number" && Number.isInteger(c.remindDays) && c.remindDays >= 0 && c.remindDays <= 30
+        ? c.remindDays
+        : base.remindDays,
+    weeklySummaryEnabled: asBool("weeklySummaryEnabled", base.weeklySummaryEnabled),
+    weeklySummaryHour: isHour(c.weeklySummaryHour) ? c.weeklySummaryHour : base.weeklySummaryHour,
+    quietMigrated: true,
   };
 
   if (typeof c.mutedUntil === "number" && Number.isFinite(c.mutedUntil)) {

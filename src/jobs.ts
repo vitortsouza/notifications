@@ -86,6 +86,19 @@ export async function runHourly(env: Env): Promise<void> {
   const ratesMuted = isMutedUntil(cfg.muteRatesUntil);
   const weatherMuted = isMutedUntil(cfg.muteWeatherUntil);
 
+  // Entrega o que ficou retido durante o silencio noturno.
+  if (!quiet && !ratesMuted) {
+    const pending = Object.values(state.pendingAlerts).flat();
+    if (pending.length) {
+      const text = "Alertas acumulados (silencio noturno):\n" + pending.join("\n");
+      if (await tgSend(token, cfg.chatId, text)) {
+        state.pendingAlerts = {};
+      } else {
+        log("error", "pending_alerts_send_failed", {});
+      }
+    }
+  }
+
   // Coleta cotações em paralelo (evita 1 await sequencial por par).
   const entries = Object.entries(cfg.thresholds);
   const prices = await Promise.all(entries.map(([pair]) => getPrice(env.CONFIG, pair)));
@@ -128,7 +141,15 @@ export async function runHourly(env: Env): Promise<void> {
     state.lastValue[pair] = val;
 
     if (!msgs.length) continue;
-    if (quiet || ratesMuted) continue;
+    if (ratesMuted) continue;
+    if (quiet) {
+      // Silencio noturno: retem o alerta para entregar ao fim da janela.
+      const pending = state.pendingAlerts[pair] ?? [];
+      for (const m of msgs) if (!pending.includes(m)) pending.push(m);
+      if (pending.length > 20) pending.splice(0, pending.length - 20);
+      state.pendingAlerts[pair] = pending;
+      continue;
+    }
 
     const now = Date.now();
     const previousCooldown = state.cooldown[pair] ?? 0;
@@ -146,28 +167,26 @@ export async function runHourly(env: Env): Promise<void> {
     }
   }
 
-  // weather
-  if (cfg.region) {
+  // weather: todos os alertas do ciclo em uma unica mensagem.
+  if (cfg.region && !quiet && !weatherMuted) {
     const w = await fetchWeather(cfg.region.lat, cfg.region.lon);
     if (w) {
-      if (cfg.rainEnabled && w.rain && !quiet && !weatherMuted && state.lastNotified["weather:rain"] !== today) {
-        if (await tgSend(token, cfg.chatId, `🌧️ Chuva prevista hoje (${w.amount.toFixed(1)} mm).`)) {
-          state.lastNotified["weather:rain"] = today;
-        }
-      }
-      if (cfg.stormEnabled && w.storm && !quiet && !weatherMuted && state.lastNotified["weather:storm"] !== today) {
-        if (await tgSend(token, cfg.chatId, `⛈️ Tempestade prevista hoje (codigo ${w.weatherCode}).`)) {
-          state.lastNotified["weather:storm"] = today;
-        }
-      }
-      if (cfg.heavyRainEnabled && w.heavyRain && !quiet && !weatherMuted && state.lastNotified["weather:heavy"] !== today) {
-        if (await tgSend(token, cfg.chatId, `🌊 Chuva forte prevista hoje (${w.amount.toFixed(1)} mm).`)) {
-          state.lastNotified["weather:heavy"] = today;
-        }
-      }
-      if (cfg.windEnabled && w.wind >= cfg.windThreshold && !quiet && !weatherMuted && state.lastNotified["weather:wind"] !== today) {
-        if (await tgSend(token, cfg.chatId, `💨 Vento forte previsto hoje (${w.wind.toFixed(0)} km/h).`)) {
-          state.lastNotified["weather:wind"] = today;
+      const lines: string[] = [];
+      const notified: string[] = [];
+      const add = (enabled: boolean, active: boolean, key: string, line: string) => {
+        if (!enabled || !active || state.lastNotified[key] === today) return;
+        lines.push(line);
+        notified.push(key);
+      };
+      add(cfg.rainEnabled, w.rain, "weather:rain", `🌧️ Chuva prevista hoje (${w.amount.toFixed(1)} mm).`);
+      add(cfg.stormEnabled, w.storm, "weather:storm", `⛈️ Tempestade prevista hoje (codigo ${w.weatherCode}).`);
+      add(cfg.heavyRainEnabled, w.heavyRain, "weather:heavy", `🌊 Chuva forte prevista hoje (${w.amount.toFixed(1)} mm).`);
+      add(cfg.windEnabled, w.wind >= cfg.windThreshold, "weather:wind", `💨 Vento forte previsto hoje (${w.wind.toFixed(0)} km/h).`);
+      if (lines.length) {
+        if (await tgSend(token, cfg.chatId, lines.join("\n"))) {
+          for (const key of notified) state.lastNotified[key] = today;
+        } else {
+          log("error", "weather_alert_send_failed", { count: lines.length });
         }
       }
     }
@@ -192,15 +211,15 @@ export async function runDaily(env: Env): Promise<void> {
   const today = localDate(cfg.timezone);
   if (state.lastNotified.daily === today) return;
 
-  const lines: string[] = [];
+  const subLines: string[] = [];
   for (const s of cfg.subs) {
     const d = daysUntil(s.date, cfg.timezone);
     if (!Number.isFinite(d)) {
       log("error", "invalid_sub_date", { name: s.name, date: s.date });
       continue;
     }
-    if (d < 0) lines.push(`❌ ${s.name} expirou há ${-d} dia(s) (${s.date})`);
-    else if (d <= 7) lines.push(`⏰ ${s.name} vence em ${d} dia(s) (${s.date})`);
+    if (d < 0) subLines.push(`❌ ${s.name} expirou há ${-d} dia(s) (${s.date})`);
+    else if (d <= cfg.remindDays) subLines.push(`⏰ ${s.name} vence em ${d} dia(s) (${s.date})`);
   }
   for (const b of cfg.bills) {
     const d = daysUntil(b.date, cfg.timezone);
@@ -208,37 +227,103 @@ export async function runDaily(env: Env): Promise<void> {
       log("error", "invalid_bill_date", { name: b.name, date: b.date });
       continue;
     }
-    if (d < 0) lines.push(`❌ Conta ${b.name} venceu há ${-d} dia(s) (${b.date})`);
-    else if (d <= 7) lines.push(`💳 Conta ${b.name} vence em ${d} dia(s) (${b.date})${b.amount ? " - " + b.amount : ""}`);
+    if (d < 0) subLines.push(`❌ Conta ${b.name} venceu há ${-d} dia(s) (${b.date})`);
+    else if (d <= cfg.remindDays) subLines.push(`💳 Conta ${b.name} vence em ${d} dia(s) (${b.date})${b.amount ? " - " + b.amount : ""}`);
   }
 
-  const pairs = Object.keys(cfg.thresholds);
-  const quotes = await Promise.all(pairs.map((pair) => getPrice(env.CONFIG, pair)));
-  const quoteLines = pairs
-    .map((pair, i) => ({ pair, price: quotes[i] }))
-    .filter((q) => q.price !== null)
-    .map((q) => {
-      const change = historyVariation(state.history[q.pair]);
-      const suffix = [
-        change,
-        q.price!.stale ? "defasado" : null,
-      ].filter(Boolean).join(", ");
-      return `💱 ${q.pair}: ${formatPrice(q.price!.value)}${suffix ? ` (${suffix})` : ""}`;
-    });
-  if (quoteLines.length) {
-    lines.push("");
-    lines.push("Cotacoes do dia:");
-    lines.push(...quoteLines);
+  // Cotações só fazem parte do resumo diário (quando ele está ligado).
+  let quoteLines: string[] = [];
+  if (cfg.dailySummaryEnabled) {
+    const pairs = Object.keys(cfg.thresholds);
+    const quotes = await Promise.all(pairs.map((pair) => getPrice(env.CONFIG, pair)));
+    quoteLines = pairs
+      .map((pair, i) => ({ pair, price: quotes[i] }))
+      .filter((q) => q.price !== null)
+      .map((q) => {
+        const change = historyVariation(state.history[q.pair]);
+        const suffix = [
+          change,
+          q.price!.stale ? "defasado" : null,
+        ].filter(Boolean).join(", ");
+        return `💱 ${q.pair}: ${formatPrice(q.price!.value)}${suffix ? ` (${suffix})` : ""}`;
+      });
   }
 
-  if (lines.length) {
-    const header = cfg.dailySummaryEnabled ? "Resumo diario:" : "Assinaturas:";
-    const sent = await tgSend(token, cfg.chatId, header + "\n" + lines.join("\n"));
-    if (!sent) {
+  let text = "";
+  if (cfg.dailySummaryEnabled) {
+    const lines: string[] = [];
+    if (subLines.length) lines.push("Assinaturas/contas:", ...subLines);
+    if (quoteLines.length) {
+      if (lines.length) lines.push("");
+      lines.push("Cotacoes do dia:", ...quoteLines);
+    }
+    if (lines.length) text = "Resumo diario:\n" + lines.join("\n");
+  } else if (subLines.length) {
+    text = "Lembretes:\n" + subLines.join("\n");
+  }
+
+  if (text) {
+    if (!(await tgSend(token, cfg.chatId, text))) {
       log("error", "summary_send_failed", {});
       return;
     }
   }
   state.lastNotified.daily = today;
+  await saveState(env.CONFIG, state);
+}
+
+/** Resumo semanal (domingo) com variacao 7d e vencimentos da semana. */
+export async function runWeekly(env: Env): Promise<void> {
+  const cfg = await loadConfig(env.CONFIG);
+  if (cfg.paused || !cfg.chatId) return;
+  if (!cfg.weeklySummaryEnabled) return;
+  if (isMuted(cfg)) return;
+  if (isMutedUntil(cfg.muteRemindersUntil)) return;
+  if (isQuietHours(cfg)) return;
+  if (localHour(cfg.timezone) !== cfg.weeklySummaryHour) return;
+  const weekday = new Intl.DateTimeFormat("en-US", {
+    timeZone: cfg.timezone,
+    weekday: "short",
+  }).format(new Date());
+  if (weekday !== "Sun") return;
+
+  const state = await loadState(env.CONFIG, cfg);
+  const today = localDate(cfg.timezone);
+  if (state.lastNotified.weekly === today) return;
+
+  const lines: string[] = [];
+  const pairs = Object.keys(cfg.thresholds);
+  const quotes = await Promise.all(pairs.map((pair) => getPrice(env.CONFIG, pair)));
+  for (let i = 0; i < pairs.length; i++) {
+    const price = quotes[i];
+    if (!price) continue;
+    const change = historyVariation(state.history[pairs[i]], 7);
+    lines.push(`💱 ${pairs[i]}: ${formatPrice(price.value)}${change ? ` (${change})` : ""}`);
+  }
+
+  const due: string[] = [];
+  for (const s of cfg.subs) {
+    const d = daysUntil(s.date, cfg.timezone);
+    if (Number.isFinite(d) && d >= 0 && d <= 7) due.push(`⏰ ${s.name} em ${d} dia(s) (${s.date})`);
+  }
+  for (const b of cfg.bills) {
+    const d = daysUntil(b.date, cfg.timezone);
+    if (Number.isFinite(d) && d >= 0 && d <= 7) {
+      due.push(`💳 Conta ${b.name} em ${d} dia(s) (${b.date})${b.amount ? " - " + b.amount : ""}`);
+    }
+  }
+  if (due.length) {
+    if (lines.length) lines.push("");
+    lines.push("Vencimentos da semana:", ...due);
+  }
+
+  if (lines.length) {
+    const text = "Resumo semanal:\n" + lines.join("\n");
+    if (!(await tgSend(env.TELEGRAM_BOT_TOKEN, cfg.chatId, text))) {
+      log("error", "weekly_summary_send_failed", {});
+      return;
+    }
+  }
+  state.lastNotified.weekly = today;
   await saveState(env.CONFIG, state);
 }
