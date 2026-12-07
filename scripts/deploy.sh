@@ -2,6 +2,8 @@
 # Deploy idempotente do Worker (rodar no WSL, fora de /mnt/c).
 # Uso:
 #   scripts/deploy.sh                 # sync + typecheck + testes + deploy
+#   scripts/deploy.sh --versions      # lista versoes deployadas
+#   scripts/deploy.sh --rollback [id] # reverte para a versao anterior (ou id informado)
 #   WORKER_URL=... TELEGRAM_BOT_TOKEN=... WEBHOOK_SECRET=... scripts/deploy.sh --webhook
 #
 # Variaveis opcionais:
@@ -22,6 +24,23 @@ rsync -a --delete \
 
 cd "$DEST"
 [ -d node_modules ] || npm ci || npm install
+
+WRANGLER=(node node_modules/wrangler/bin/wrangler.js)
+
+if [ "${1:-}" = "--versions" ]; then
+  CI=1 "${WRANGLER[@]}" versions list
+  exit 0
+fi
+
+if [ "${1:-}" = "--rollback" ]; then
+  if [ -n "${2:-}" ]; then
+    CI=1 "${WRANGLER[@]}" rollback --version-id "$2"
+  else
+    # sem id: deixa o wrangler resolver a versão anterior
+    CI=1 "${WRANGLER[@]}" rollback
+  fi
+  exit 0
+fi
 
 echo "==> typecheck"
 npm run typecheck
