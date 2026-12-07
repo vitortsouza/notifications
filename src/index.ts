@@ -1,10 +1,10 @@
 import { loadConfig, saveConfig, sanitizeConfig, type Config } from "./config";
 import { tgSend, tgSendKeyboard, tgEditMessage, tgAnswerCallback, type InlineKeyboard } from "./telegram";
-import { runHourly, runDaily, formatPrice, historyVariation, recordHistory } from "./jobs";
+import { runHourly, runDaily, runWeekly, formatPrice, historyVariation, recordHistory } from "./jobs";
 import { loadState, saveState } from "./state";
 import { SUPPORTED_FIAT, SUPPORTED_CRYPTO, isSupportedPair, getPrice, normalizePair } from "./rates";
 import { fetchWeather } from "./weather";
-import { daysUntil, parseDate } from "./subs";
+import { daysUntil, parseDate, localDate } from "./subs";
 import type { Env, TelegramUpdate } from "./types";
 import { log, errorFields } from "./log";
 
@@ -30,6 +30,10 @@ function toggleKeyboard(cfg: Config): InlineKeyboard {
       { text: `${mark(cfg.windEnabled)} Vento`, callback_data: "cb:wind" },
     ],
     [{ text: `${mark(cfg.dailySummaryEnabled)} Resumo diario`, callback_data: "cb:daily" }],
+    [
+      { text: `${mark(cfg.quietEnabled)} Silencio ${cfg.quietStart}h-${cfg.quietEnd}h`, callback_data: "cb:quiet" },
+      { text: `${mark(cfg.weeklySummaryEnabled)} Resumo semanal`, callback_data: "cb:weekly" },
+    ],
   ];
 }
 
@@ -40,6 +44,7 @@ function toggleText(cfg: Config): string {
     `Chuva: ${cfg.rainEnabled ? "on" : "off"} | Tempestade: ${cfg.stormEnabled ? "on" : "off"}`,
     `Chuva forte: ${cfg.heavyRainEnabled ? "on" : "off"} | Vento: ${cfg.windEnabled ? "on" : "off"}`,
     `Resumo diario: ${cfg.dailySummaryEnabled ? "on" : "off"} (${cfg.dailySummaryHour}h)`,
+    `Silencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"} | Resumo semanal: ${cfg.weeklySummaryEnabled ? "on" : "off"}`,
   ].join("\n");
 }
 
@@ -63,6 +68,15 @@ function parseDurationMs(arg?: string): number | null {
   if (unit === "h") return n * 60 * 60 * 1000;
   if (unit === "d") return n * 24 * 60 * 60 * 1000;
   return n * 60 * 1000;
+}
+
+/** Soma meses a uma data ISO (YYYY-MM-DD), ajustando o dia ao fim do mes. */
+function addMonthsIso(dateStr: string, months: number): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const first = new Date(Date.UTC(y, m - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  first.setUTCDate(Math.min(d, lastDay));
+  return first.toISOString().slice(0, 10);
 }
 
 function fmtMute(ts?: number): string {
@@ -149,6 +163,11 @@ export default {
           log("error", "run_daily_failed", errorFields(e));
         }
         try {
+          await runWeekly(env);
+        } catch (e) {
+          log("error", "run_weekly_failed", errorFields(e));
+        }
+        try {
           await env.CONFIG.put("heartbeat", String(Date.now()));
         } catch (e) {
           log("error", "heartbeat_write_failed", errorFields(e));
@@ -211,7 +230,10 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         "/weekdays on|off (alertas so em dias uteis)",
         "/subs add <nome> <DD-MM-YY> | remove | list",
         "/bill add <nome> <DD-MM-YY> [valor] | remove | list",
+        "/paid <nome> - renova conta/assinatura por 1 mes",
+        "/reminddays <0-30> - antecedencia dos lembretes",
         "/daily on|off [hora] - resumo diario",
+        "/weekly on|off [hora] - resumo semanal (domingo)",
         "/quiet on [inicio] [fim] | off - horario de silencio (ex.: /quiet on 22 7)",
         "/cooldown <horas> - intervalo minimo entre alertas do mesmo par (padrao 6h).",
         "/export [csv] - exporta a configuracao (JSON) ou o historico (CSV)",
@@ -243,8 +265,8 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         Object.keys(cfg.thresholds).join(", ") || "-",
         "",
         "📅 Lembretes",
-        `Assinaturas: ${cfg.subs.length} | Contas: ${cfg.bills.length}`,
-        `Resumo diario: ${simNao(cfg.dailySummaryEnabled)} (${cfg.dailySummaryHour}h)`,
+        `Assinaturas: ${cfg.subs.length} | Contas: ${cfg.bills.length} | Antecedencia: ${cfg.remindDays}d`,
+        `Resumo diario: ${simNao(cfg.dailySummaryEnabled)} (${cfg.dailySummaryHour}h) | Semanal: ${simNao(cfg.weeklySummaryEnabled)} (dom ${cfg.weeklySummaryHour}h)`,
       ].join("\n"),
     );
     return;
@@ -612,6 +634,67 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     await reply("Uso: /daily on [hora] | off");
     return;
   }
+  if (cmd === "/weekly") {
+    const toks = text.split(/\s+/);
+    const arg = toks[1];
+    if (arg === "off") {
+      cfg.weeklySummaryEnabled = false;
+      await saveConfig(env.CONFIG, cfg);
+      await reply("Resumo semanal desativado.");
+      return;
+    }
+    if (arg === "on") {
+      if (toks[2]) {
+        const hour = Number(toks[2]);
+        if (!Number.isInteger(hour) || hour < 0 || hour > 23) {
+          await reply("Hora invalida. Use /weekly on <0-23> (ex.: /weekly on 18).");
+          return;
+        }
+        cfg.weeklySummaryHour = hour;
+      }
+      cfg.weeklySummaryEnabled = true;
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Resumo semanal ativado (domingo, ${cfg.weeklySummaryHour}h).`);
+      return;
+    }
+    await reply("Uso: /weekly on [hora] | off");
+    return;
+  }
+  if (cmd === "/reminddays") {
+    const arg = text.split(/\s+/)[1];
+    if (arg === undefined) {
+      await reply(`Antecedencia atual: ${cfg.remindDays} dia(s). Use /reminddays <0-30>.`);
+      return;
+    }
+    const days = Number(arg);
+    if (!Number.isInteger(days) || days < 0 || days > 30) {
+      await reply("Valor invalido. Use /reminddays <0-30>.");
+      return;
+    }
+    cfg.remindDays = days;
+    await saveConfig(env.CONFIG, cfg);
+    await reply(`Lembretes passam a avisar com ${days} dia(s) de antecedencia.`);
+    return;
+  }
+  if (cmd === "/paid") {
+    const name = text.split(/\s+/)[1];
+    if (!name) {
+      await reply("Uso: /paid <nome da conta ou assinatura>");
+      return;
+    }
+    const target = cfg.bills.find((b) => b.name === name) ?? cfg.subs.find((s) => s.name === name);
+    if (!target) {
+      await reply(`Nao encontrei "${name}" em contas ou assinaturas.`);
+      return;
+    }
+    let next = addMonthsIso(target.date, 1);
+    // Se a renovacao ainda cair no passado, conta um mes a partir de hoje.
+    if (daysUntil(next, cfg.timezone) < 0) next = addMonthsIso(localDate(cfg.timezone), 1);
+    target.date = next;
+    await saveConfig(env.CONFIG, cfg);
+    await reply(`Renovado: ${target.name} -> ${target.date}`);
+    return;
+  }
   if (cmd === "/quiet") {
     const toks = text.split(/\s+/);
     const arg = toks[1];
@@ -760,6 +843,10 @@ async function handleCallback(
     cfg.windEnabled = !cfg.windEnabled;
   } else if (data === "cb:daily") {
     cfg.dailySummaryEnabled = !cfg.dailySummaryEnabled;
+  } else if (data === "cb:quiet") {
+    cfg.quietEnabled = !cfg.quietEnabled;
+  } else if (data === "cb:weekly") {
+    cfg.weeklySummaryEnabled = !cfg.weeklySummaryEnabled;
   } else {
     await tgAnswerCallback(token, cq.id);
     return;
