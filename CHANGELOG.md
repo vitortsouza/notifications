@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-12-07 — Silêncio noturno, resumos e lembretes
+
+### Correções
+- **Sem alertas de madrugada**: silêncio noturno 22h–07h ligado por padrão
+  (envios apenas entre 07:00 e 22:00). Configs antigas recebem migração única
+  (`quietMigrated`) que ativa `/quiet on 22 7`.
+- **Resumo diário desligado não envia mais "Assinaturas:" vazio nem cotações**:
+  com `dailySummaryEnabled=false` só sai mensagem "Lembretes:" quando há
+  assinatura/conta vencendo ou vencida; sem vencimentos, nada é enviado.
+- Blocos "Assinaturas/contas:" e "Cotacoes do dia:" só aparecem quando têm conteúdo.
+
+### Funcionalidades
+- Alertas de cotação durante o silêncio ficam retidos em `state.pendingAlerts`
+  (até 20 por par) e são entregues ao fim da janela, em "Alertas acumulados".
+- Alertas de clima (chuva, tempestade, chuva forte, vento) agrupados numa única
+  mensagem por ciclo; dedup por tipo só é gravado após envio confirmado.
+- `/reminddays <0-30>`: antecedência dos lembretes (padrão 7 dias).
+- `/paid <nome>`: renova conta/assinatura por 1 mês (se ainda ficar no passado,
+  conta 1 mês a partir de hoje).
+- `/weekly on [hora] | off`: resumo semanal aos domingos (padrão 18h) com variação
+  7d e vencimentos da semana.
+- `/toggles` ganha botões de silêncio noturno e resumo semanal; `/status` mostra
+  antecedência e resumo semanal.
+
+### Operação e qualidade
+- `scripts/deploy.sh --versions` e `--rollback [version-id]`.
+- Novos testes dos jobs (silêncio, clima agrupado, resumo diário/semanal,
+  retenção de alertas) com KV e APIs mockados.
+
 ## 2026-12-06 (3) — Silêncio por tipo, logs e operação
 
 - Logs estruturados em JSON (`src/log.ts`) com `level`, `event`, `ts` e campos

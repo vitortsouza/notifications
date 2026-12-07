@@ -82,9 +82,12 @@ npm run typecheck
 - `/weekdays on|off` — alertas apenas em dias úteis.
 - `/subs add <nome> <DD-MM-YY>` / `remove` / `list`
 - `/bill add <nome> <DD-MM-YY> [valor]` / `remove` / `list`
-- `/daily on [hora]` / `off` — resumo diário.
+- `/daily on [hora]` / `off` — resumo diário (com cotações). Desligado, só envia lembretes de vencimento.
+- `/weekly on [hora]` / `off` — resumo semanal (domingo, padrão 18h).
+- `/paid <nome>` — renova conta/assinatura por 1 mês.
+- `/reminddays <0-30>` — antecedência dos lembretes (padrão 7 dias).
 - `/toggles` — botões inline para pausar/retomar e ligar/desligar alertas.
-- `/quiet on [inicio] [fim]` / `off` — horário de silêncio (ex.: `/quiet on 22 7`).
+- `/quiet on [inicio] [fim]` / `off` — horário de silêncio (padrão ligado, 22h–07h: só envia entre 07:00 e 22:00).
 - `/cooldown <horas>` — intervalo mínimo entre alertas do mesmo par (0 desativa).
 - `/export` — envia a configuração em JSON (para backup).
 - `/export csv` — envia o histórico de cotações em CSV.
@@ -160,7 +163,15 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
   nunca permite trocar o `chatId` pelo payload.
 - **Heartbeat do cron** em `heartbeat`; `/health` retorna JSON com
   `status`/`heartbeatAgeMinutes` e HTTP 503 se o último pulso tem mais de 2h.
-- **Horário de silêncio** (`/quiet`): atualiza estado/preços mas não envia alertas.
+- **Horário de silêncio ligado por padrão (22h–07h)**: nada é enviado entre 22:00 e
+  07:00. Clima é reavaliado às 07:00 (não se perde); alertas de cotação ficam em
+  `state.pendingAlerts` e são entregues ao fim da janela. Configs antigas recebem
+  migração única (`quietMigrated`).
+- **Clima agrupado**: chuva, tempestade, chuva forte e vento saem numa única mensagem
+  por ciclo (não mais 1 mensagem por tipo).
+- **Resumo diário** só inclui cotações quando está ligado; desligado, envia apenas
+  "Lembretes:" quando há vencimento próximo (nunca mais cabeçalho vazio).
+- **Resumo semanal** (`/weekly`, domingo) com variação 7d e vencimentos da semana.
 - `/export` e `/restore` para backup manual da configuração.
 - Observabilidade do Worker habilitada (`[observability]` no `wrangler.toml`).
 - Testes unitários (Vitest) e CI (typecheck + testes) no GitHub Actions.
@@ -170,7 +181,7 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
 Chaves:
 - `config` (JSON, configuração do usuário)
 - `state` (JSON, estado de execução: `lastValue`, `history`, `above`, `cooldown`,
-  `lastNotified`)
+  `lastNotified`, `pendingAlerts`)
 - `heartbeat` (timestamp ms da última execução do cron)
 - `price:<PAR>` (cache de cotação, TTL 24h)
 - `config:bak` (versão anterior da config), `state:bak` (versão anterior do estado)
@@ -184,6 +195,7 @@ Campos de `config`:
 - `subs: [{ name, date }]`, `bills: [{ name, date, amount }]`
 - `dailySummaryEnabled`, `dailySummaryHour`
 - `quietEnabled`, `quietStart`, `quietEnd`
+- `remindDays`, `weeklySummaryEnabled`, `weeklySummaryHour`, `quietMigrated`
 
 ## Manutenção / deploy
 
@@ -194,6 +206,10 @@ Deploy via WSL (evitar `/mnt/c` lento):
 # opcional: também gravar o secret do webhook e registrá-lo
 WORKER_URL=https://notifications.sky-rel-9ae.workers.dev \
 TELEGRAM_BOT_TOKEN=... WEBHOOK_SECRET=... ./scripts/deploy.sh --webhook
+# versionamento / rollback
+./scripts/deploy.sh --versions
+./scripts/deploy.sh --rollback            # versão anterior
+./scripts/deploy.sh --rollback <version-id>
 ```
 
 Manual:
@@ -242,26 +258,31 @@ de estado, fallback/cache, testes/CI, quiet hours, cooldown configurável, retor
 normal, formatação adaptativa, `/export`/`/restore` sanitizado, teclados inline,
 confirmação de remoções, câmbio fiat intraday (Coinbase), backup do estado, logs
 estruturados (JSON), mute por tipo de alerta, histórico via `/quote` e export CSV.
+Em 2026-12-07 foram aplicados: silêncio noturno 22h–07h por padrão (com retenção de
+alertas), clima agrupado numa mensagem, correção do resumo diário desligado,
+`/reminddays`, `/paid`, resumo semanal, toggles de silêncio/semanal, testes dos jobs
+e `scripts/deploy.sh --versions|--rollback`.
 O que permanece:
 
 ### Curto prazo
 
 1. **Atomicidade de escrita (Durable Object ou D1)** — a separação
    `config`/`state` reduz o problema, mas não elimina lost updates em acessos
-   concorrentes ao mesmo objeto.
+   concorrentes ao mesmo objeto. Não aplicado por exigir binding/infra nova e
+   migração de estado; a janela de risco é pequena (1 cron/hora + comandos do dono).
 2. **Registry de comandos** — `handleUpdate` ainda é uma cadeia de `if`; extrair
-   para mapa `command -> handler` (refactor de manutenção, sem ganho funcional).
+   para mapa `command -> handler` (refactor de manutenção, sem ganho funcional;
+   adiado para não misturar refactor grande com mudanças de comportamento).
 3. **Alerta ativo de cron parado** — `/health` detecta staleness, mas nada avisa o
    dono. Ação externa: apontar UptimeRobot/BetterStack para
    `https://notifications.sky-rel-9ae.workers.dev/health` (alerta com HTTP 503).
 
 ### Evolução
 
-4. **Multi-chat / allowlist** com config por chat (`cfg:{chatId}`).
+4. **Multi-chat / allowlist** com config por chat (`cfg:{chatId}`) — adiado por mudar
+   o modelo de segurança (single-owner) e exigir migração de `config`/`state` por chat.
 5. **UI de clima configurável** (temperatura, UV, qualidade do ar, probabilidade
-   de chuva) e portfólio cripto.
-6. **Deploy com versionamento** — `scripts/deploy.sh` já é idempotente; falta
-   integrar `wrangler versions`/`rollback` no fluxo.
+   de chuva) e portfólio cripto — feature nova, requer mais chamadas de API.
 
 ## Observações
 
