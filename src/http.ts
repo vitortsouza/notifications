@@ -43,3 +43,36 @@ export async function fetchJsonWithRetry<T>(
   }
   return null;
 }
+
+const BROWSER_HEADERS = {
+  "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36",
+  accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "accept-language": "pt-BR,pt;q=0.9,en;q=0.8",
+};
+
+/** GET de HTML publico com o mesmo retry conservador das fontes JSON. */
+export async function fetchTextWithRetry(
+  url: string,
+  attempts = 2,
+  timeoutMs = HTTP_TIMEOUT_MS,
+): Promise<string | null> {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      const res = await fetchWithTimeout(url, { headers: BROWSER_HEADERS }, timeoutMs);
+      if (res.ok) return await res.text();
+      if (res.status === 429 || res.status >= 500) {
+        if (attempt < attempts - 1) await sleep(400 * 2 ** attempt);
+        continue;
+      }
+      log("error", "http_text_bad_status", { status: res.status, url });
+      return null;
+    } catch (e) {
+      if (attempt === attempts - 1) {
+        log("error", "http_text_exception", { url, ...errorFields(e) });
+        return null;
+      }
+      await sleep(400 * 2 ** attempt);
+    }
+  }
+  return null;
+}

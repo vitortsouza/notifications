@@ -43,6 +43,29 @@ describe("sanitizeConfig", () => {
     expect(cfg.bills).toEqual([{ name: "Luz", date: "2026-01-05", amount: 100 }]);
   });
 
+  it("normaliza campos de ofertas e usa desligado por padrao", () => {
+    const defaults = sanitizeConfig({}, 1);
+    expect(defaults.freebiesEnabled).toBe(false);
+    expect(defaults.couponsEnabled).toBe(false);
+    expect(defaults.couponStores).toEqual([]);
+    expect(defaults.couponMinTemperature).toBe(0);
+
+    const cfg = sanitizeConfig({
+      freebiesEnabled: true,
+      couponsEnabled: true,
+      couponStores: ["Shopee", "bad slug", 42, "amazon"],
+      couponMinTemperature: 99,
+      muteFreebiesUntil: 123,
+      muteCouponsUntil: "x",
+    }, 1);
+    expect(cfg.freebiesEnabled).toBe(true);
+    expect(cfg.couponsEnabled).toBe(true);
+    expect(cfg.couponStores).toEqual(["shopee", "amazon"]);
+    expect(cfg.couponMinTemperature).toBe(99);
+    expect(cfg.muteFreebiesUntil).toBe(123);
+    expect(cfg.muteCouponsUntil).toBeUndefined();
+  });
+
   it("descarta regiao fora das faixas", () => {
     expect(sanitizeConfig({ region: { lat: 100, lon: 0 } }, 1).region).toBeUndefined();
     expect(sanitizeConfig({ region: { lat: -23, lon: -46 } }, 1).region).toEqual({

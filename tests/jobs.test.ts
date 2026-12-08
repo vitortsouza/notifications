@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const tgSend = vi.fn(async (..._args: unknown[]) => true);
 const getPrice = vi.fn();
 const fetchWeather = vi.fn();
+const runDealAlerts = vi.fn(async (..._args: unknown[]) => undefined);
 
 vi.mock("../src/telegram", () => ({
   tgSend: (...args: unknown[]) => tgSend(...args),
@@ -12,6 +13,9 @@ vi.mock("../src/rates", () => ({
 }));
 vi.mock("../src/weather", () => ({
   fetchWeather: (...args: unknown[]) => fetchWeather(...args),
+}));
+vi.mock("../src/deals", () => ({
+  runDealAlerts: (...args: unknown[]) => runDealAlerts(...args),
 }));
 
 import { runDaily, runHourly, runWeekly } from "../src/jobs";
@@ -61,6 +65,7 @@ beforeEach(() => {
   getPrice.mockResolvedValue(PRICE);
   fetchWeather.mockReset();
   fetchWeather.mockResolvedValue(WET);
+  runDealAlerts.mockClear();
   vi.useFakeTimers();
 });
 
@@ -161,6 +166,24 @@ describe("runHourly - silencio e clima", () => {
     const state = savedState(kv);
     expect(state.lastNotified["weather:rain"]).toBe("2026-12-07");
     expect(state.lastNotified["weather:storm"]).toBe("2026-12-07");
+  });
+});
+
+describe("runHourly - integracao de ofertas", () => {
+  it("nao consulta ofertas durante o silencio", async () => {
+    vi.setSystemTime(new Date("2026-12-07T03:30:00Z")); // 00:30 local
+    const kv = kvFake();
+    seed(kv, { quietEnabled: true, quietStart: 22, quietEnd: 7, freebiesEnabled: true });
+    await runHourly(envOf(kv));
+    expect(runDealAlerts).not.toHaveBeenCalled();
+  });
+
+  it("consulta ofertas fora do silencio", async () => {
+    vi.setSystemTime(new Date("2026-12-07T13:00:00Z")); // 10:00 local
+    const kv = kvFake();
+    seed(kv, { quietEnabled: true, quietStart: 22, quietEnd: 7, couponsEnabled: true });
+    await runHourly(envOf(kv));
+    expect(runDealAlerts).toHaveBeenCalledTimes(1);
   });
 });
 

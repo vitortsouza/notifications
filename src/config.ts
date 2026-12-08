@@ -16,6 +16,8 @@ export type Config = {
   muteRatesUntil?: number;
   muteWeatherUntil?: number;
   muteRemindersUntil?: number;
+  muteFreebiesUntil?: number;
+  muteCouponsUntil?: number;
   timezone: string;
   weekdaysOnly: boolean;
   region?: { lat: number; lon: number };
@@ -37,6 +39,14 @@ export type Config = {
   remindDays: number;
   weeklySummaryEnabled: boolean;
   weeklySummaryHour: number;
+  /** Alertas de itens gratuitos do Pelando (desligado por padrao). */
+  freebiesEnabled: boolean;
+  /** Alertas de cupons do Pelando (desligado por padrao). */
+  couponsEnabled: boolean;
+  /** Slugs de lojas aceitos nos cupons; vazio aceita todas. */
+  couponStores: string[];
+  /** Temperatura minima para cupons; 0 aceita todos. */
+  couponMinTemperature: number;
   /** Marca a migracao que liga o silencio noturno em configs antigas. */
   quietMigrated?: boolean;
 };
@@ -62,6 +72,10 @@ export const defaultConfig = (): Config => ({
   remindDays: 7,
   weeklySummaryEnabled: false,
   weeklySummaryHour: 18,
+  freebiesEnabled: false,
+  couponsEnabled: false,
+  couponStores: [],
+  couponMinTemperature: 0,
   quietMigrated: true,
 });
 
@@ -193,6 +207,20 @@ export function sanitizeConfig(input: unknown, chatId: number): Config {
         : base.remindDays,
     weeklySummaryEnabled: asBool("weeklySummaryEnabled", base.weeklySummaryEnabled),
     weeklySummaryHour: isHour(c.weeklySummaryHour) ? c.weeklySummaryHour : base.weeklySummaryHour,
+    freebiesEnabled: asBool("freebiesEnabled", base.freebiesEnabled),
+    couponsEnabled: asBool("couponsEnabled", base.couponsEnabled),
+    couponStores: Array.isArray(c.couponStores)
+      ? c.couponStores
+          .filter((s): s is string => typeof s === "string")
+          .map((s) => s.trim().toLowerCase())
+          .filter((s) => /^[a-z0-9.-]+$/.test(s))
+          .slice(0, 20)
+      : base.couponStores,
+    couponMinTemperature:
+      typeof c.couponMinTemperature === "number" && Number.isFinite(c.couponMinTemperature) &&
+      c.couponMinTemperature >= 0 && c.couponMinTemperature <= 10000
+        ? c.couponMinTemperature
+        : base.couponMinTemperature,
     quietMigrated: true,
   };
 
@@ -238,7 +266,14 @@ export function sanitizeConfig(input: unknown, chatId: number): Config {
       }
     }
   }
-  for (const key of ["mutedUntil", "muteRatesUntil", "muteWeatherUntil", "muteRemindersUntil"] as const) {
+  for (const key of [
+    "mutedUntil",
+    "muteRatesUntil",
+    "muteWeatherUntil",
+    "muteRemindersUntil",
+    "muteFreebiesUntil",
+    "muteCouponsUntil",
+  ] as const) {
     const value = c[key];
     if (typeof value === "number" && Number.isFinite(value)) cfg[key] = value;
   }

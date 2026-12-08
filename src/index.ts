@@ -4,6 +4,7 @@ import { runHourly, runDaily, runWeekly, formatPrice, historyVariation, recordHi
 import { loadState, saveState } from "./state";
 import { SUPPORTED_FIAT, SUPPORTED_CRYPTO, isSupportedPair, getPrice, normalizePair } from "./rates";
 import { fetchWeather } from "./weather";
+import { fetchPelandoDeals, formatDealMessage } from "./deals";
 import { daysUntil, parseDate, localDate } from "./subs";
 import type { Env, TelegramUpdate } from "./types";
 import { log, errorFields } from "./log";
@@ -34,6 +35,10 @@ function toggleKeyboard(cfg: Config): InlineKeyboard {
       { text: `${mark(cfg.quietEnabled)} Silencio ${cfg.quietStart}h-${cfg.quietEnd}h`, callback_data: "cb:quiet" },
       { text: `${mark(cfg.weeklySummaryEnabled)} Resumo semanal`, callback_data: "cb:weekly" },
     ],
+    [
+      { text: `${mark(cfg.freebiesEnabled)} Gratis`, callback_data: "cb:freebies" },
+      { text: `${mark(cfg.couponsEnabled)} Cupons`, callback_data: "cb:coupons" },
+    ],
   ];
 }
 
@@ -45,10 +50,13 @@ function toggleText(cfg: Config): string {
     `Chuva forte: ${cfg.heavyRainEnabled ? "on" : "off"} | Vento: ${cfg.windEnabled ? "on" : "off"}`,
     `Resumo diario: ${cfg.dailySummaryEnabled ? "on" : "off"} (${cfg.dailySummaryHour}h)`,
     `Silencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"} | Resumo semanal: ${cfg.weeklySummaryEnabled ? "on" : "off"}`,
+    `Gratis: ${cfg.freebiesEnabled ? "on" : "off"} | Cupons: ${cfg.couponsEnabled ? "on" : "off"}`,
   ].join("\n");
 }
 
-const MUTE_SCOPES: Record<string, "all" | "rates" | "weather" | "reminders"> = {
+type MuteScope = "all" | "rates" | "weather" | "reminders" | "freebies" | "coupons";
+
+const MUTE_SCOPES: Record<string, MuteScope> = {
   all: "all",
   tudo: "all",
   rates: "rates",
@@ -57,6 +65,10 @@ const MUTE_SCOPES: Record<string, "all" | "rates" | "weather" | "reminders"> = {
   clima: "weather",
   reminders: "reminders",
   lembretes: "reminders",
+  freebies: "freebies",
+  gratis: "freebies",
+  coupons: "coupons",
+  cupons: "coupons",
 };
 
 function parseDurationMs(arg?: string): number | null {
@@ -84,10 +96,17 @@ function fmtMute(ts?: number): string {
   return new Date(ts).toISOString().slice(11, 16) + "Z";
 }
 
-function muteTargets(cfg: Config, scope: "all" | "rates" | "weather" | "reminders") {
+function fmtTimestamp(ts?: number): string {
+  if (!ts) return "-";
+  return new Date(ts).toISOString().slice(0, 16).replace("T", " ") + "Z";
+}
+
+function muteTargets(cfg: Config, scope: MuteScope) {
   if (scope === "all") return [cfg, "mutedUntil"] as const;
   if (scope === "rates") return [cfg, "muteRatesUntil"] as const;
   if (scope === "weather") return [cfg, "muteWeatherUntil"] as const;
+  if (scope === "freebies") return [cfg, "muteFreebiesUntil"] as const;
+  if (scope === "coupons") return [cfg, "muteCouponsUntil"] as const;
   return [cfg, "muteRemindersUntil"] as const;
 }
 
@@ -219,7 +238,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         "/status - estado atual",
         "/toggles - botoes para pausar/alternar alertas",
         "/pause /resume",
-        "/mute [all|rates|weather|reminders] [duracao] /unmute [escopo] - silenciar (ex.: /mute 2h, /mute clima 30m)",
+        "/mute [all|rates|weather|reminders|gratis|cupons] [duracao] /unmute [escopo] - silenciar (ex.: /mute 2h, /mute clima 30m)",
         "/region <lat>,<lon> - regiao para clima",
         "/alert <PAR> up <v...> | down <v...> | clear | list",
         "  ex.: /alert USD/BRL up 6.00 | /alert list",
@@ -234,6 +253,9 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         "/reminddays <0-30> - antecedencia dos lembretes",
         "/daily on|off [hora] - resumo diario",
         "/weekly on|off [hora] - resumo semanal (domingo)",
+        "/gratis on|off|now - itens gratuitos do Pelando",
+        "/cupons on|off|now - cupons do Pelando",
+        "/cupons lojas <slug,...> | min <temperatura> - filtros de cupons",
         "/quiet on [inicio] [fim] | off - horario de silencio (ex.: /quiet on 22 7)",
         "/cooldown <horas> - intervalo minimo entre alertas do mesmo par (padrao 6h).",
         "/export [csv] - exporta a configuracao (JSON) ou o historico (CSV)",
@@ -249,10 +271,12 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
   }
   if (cmd === "/status") {
     const simNao = (b: boolean) => (b ? "sim" : "nao");
+    const state = await loadState(env.CONFIG, cfg);
     await reply(
       [
         "📊 Estado",
-        `Pausado: ${simNao(cfg.paused)} | Mute: all ${fmtMute(cfg.mutedUntil)} | cambio ${fmtMute(cfg.muteRatesUntil)} | clima ${fmtMute(cfg.muteWeatherUntil)} | lembretes ${fmtMute(cfg.muteRemindersUntil)}`,
+        `Pausado: ${simNao(cfg.paused)} | Mute: all ${fmtMute(cfg.mutedUntil)} | cambio ${fmtMute(cfg.muteRatesUntil)} | clima ${fmtMute(cfg.muteWeatherUntil)}`,
+        `Mute lembretes ${fmtMute(cfg.muteRemindersUntil)} | gratis ${fmtMute(cfg.muteFreebiesUntil)} | cupons ${fmtMute(cfg.muteCouponsUntil)}`,
         `Fuso: ${cfg.timezone} | Dias uteis: ${simNao(cfg.weekdaysOnly)}`,
         `Silencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"} | Cooldown: ${cfg.cooldownHours}h`,
         "",
@@ -267,6 +291,11 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         "📅 Lembretes",
         `Assinaturas: ${cfg.subs.length} | Contas: ${cfg.bills.length} | Antecedencia: ${cfg.remindDays}d`,
         `Resumo diario: ${simNao(cfg.dailySummaryEnabled)} (${cfg.dailySummaryHour}h) | Semanal: ${simNao(cfg.weeklySummaryEnabled)} (dom ${cfg.weeklySummaryHour}h)`,
+        "",
+        "🎁 Ofertas",
+        `Gratis: ${simNao(cfg.freebiesEnabled)} | Cupons: ${simNao(cfg.couponsEnabled)} | Temp. minima: ${cfg.couponMinTemperature}`,
+        `Lojas cupons: ${cfg.couponStores.join(", ") || "todas"}`,
+        `Ultima checagem: ${fmtTimestamp(state.lastDealCheck)}${state.lastDealError ? ` | Erro: ${state.lastDealError}` : ""}`,
       ].join("\n"),
     );
     return;
@@ -286,7 +315,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
   if (cmd === "/mute") {
     const toks = text.split(/\s+/);
     const first = toks[1]?.toLowerCase();
-    let scope: "all" | "rates" | "weather" | "reminders" = "all";
+    let scope: MuteScope = "all";
     let durationArg = first;
     if (first && MUTE_SCOPES[first]) {
       scope = MUTE_SCOPES[first];
@@ -294,7 +323,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     }
     const ms = parseDurationMs(durationArg);
     if (ms === null) {
-      await reply("Duracao invalida. Use /mute [all|rates|weather|reminders] <30m|2h|1d>.");
+      await reply("Duracao invalida. Use /mute [all|rates|weather|reminders|gratis|cupons] <30m|2h|1d>.");
       return;
     }
     const [target, key] = muteTargets(cfg, scope);
@@ -316,6 +345,8 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     cfg.muteRatesUntil = undefined;
     cfg.muteWeatherUntil = undefined;
     cfg.muteRemindersUntil = undefined;
+    cfg.muteFreebiesUntil = undefined;
+    cfg.muteCouponsUntil = undefined;
     await saveConfig(env.CONFIG, cfg);
     await reply("Notificacoes reativadas.");
     return;
@@ -608,6 +639,106 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     await reply("Uso: /bill add|remove|list");
     return;
   }
+  if (cmd === "/gratis") {
+    const arg = text.split(/\s+/)[1]?.toLowerCase();
+    if (!arg) {
+      await reply(
+        `Gratis: ${cfg.freebiesEnabled ? "on" : "off"}. Use /gratis on|off|now`,
+      );
+      return;
+    }
+    if (arg === "now") {
+      const deals = await fetchPelandoDeals();
+      const freebies = (deals ?? []).filter((deal) => deal.kind === "freebie");
+      if (deals === null) {
+        await reply("Nao foi possivel consultar o Pelando agora. Tente novamente em alguns minutos.");
+      } else if (!freebies.length) {
+        await reply("Nenhum item gratuito encontrado no Pelando agora.");
+      } else {
+        await reply(formatDealMessage("🎁 Gratis atuais:", freebies));
+      }
+      return;
+    }
+    if (arg === "on" || arg === "off") {
+      cfg.freebiesEnabled = arg === "on";
+      await saveConfig(env.CONFIG, cfg);
+      await reply(
+        cfg.freebiesEnabled
+          ? "Alertas de itens gratuitos ativados. A proxima varredura cria a baseline sem reenviar itens antigos."
+          : "Alertas de itens gratuitos desativados.",
+      );
+      return;
+    }
+    await reply("Uso: /gratis on|off|now");
+    return;
+  }
+  if (cmd === "/cupons") {
+    const toks = text.split(/\s+/);
+    const arg = toks[1]?.toLowerCase();
+    if (!arg) {
+      await reply(
+        `Cupons: ${cfg.couponsEnabled ? "on" : "off"} | Lojas: ${cfg.couponStores.join(", ") || "todas"} | Temp. minima: ${cfg.couponMinTemperature}. Use /cupons on|off|now|lojas|min`,
+      );
+      return;
+    }
+    if (arg === "now") {
+      const deals = await fetchPelandoDeals();
+      const coupons = (deals ?? []).filter((deal) => {
+        if (deal.kind !== "coupon") return false;
+        if (cfg.couponStores.length && (!deal.storeSlug || !cfg.couponStores.includes(deal.storeSlug))) return false;
+        return (deal.temperature ?? 0) >= cfg.couponMinTemperature;
+      });
+      if (deals === null) {
+        await reply("Nao foi possivel consultar o Pelando agora. Tente novamente em alguns minutos.");
+      } else if (!coupons.length) {
+        await reply("Nenhum cupom encontrado com os filtros atuais.");
+      } else {
+        await reply(formatDealMessage("🎟 Cupons atuais:", coupons));
+      }
+      return;
+    }
+    if (arg === "lojas") {
+      const raw = toks.slice(2).join(" ").trim().toLowerCase();
+      if (!raw || raw === "all" || raw === "todas" || raw === "limpar") {
+        cfg.couponStores = [];
+        await saveConfig(env.CONFIG, cfg);
+        await reply("Filtro de lojas de cupons limpo (todas as lojas).");
+        return;
+      }
+      const stores = [...new Set(raw.split(/[,\s]+/).filter(Boolean))];
+      if (stores.length > 20 || stores.some((s) => !/^[a-z0-9.-]+$/.test(s))) {
+        await reply("Lojas invalidas. Use slugs simples (ex.: /cupons lojas shopee,mercadolivre).");
+        return;
+      }
+      cfg.couponStores = stores;
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Lojas de cupons: ${stores.join(", ")}`);
+      return;
+    }
+    if (arg === "min") {
+      const value = Number(toks[2]);
+      if (!Number.isFinite(value) || value < 0 || value > 10000) {
+        await reply("Temperatura invalida. Use /cupons min <0-10000> (0 aceita todos).");
+        return;
+      }
+      cfg.couponMinTemperature = value;
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Temperatura minima dos cupons: ${value}.`);
+      return;
+    }
+    if (arg === "on" || arg === "off") {
+      cfg.couponsEnabled = arg === "on";
+      await saveConfig(env.CONFIG, cfg);
+      await reply(
+        cfg.couponsEnabled
+          ? "Alertas de cupons ativados. A proxima varredura cria a baseline sem reenviar cupons antigos."
+          : "Alertas de cupons desativados.",
+      );
+      return;
+    }
+    await reply("Uso: /cupons on|off|now|lojas <slug,...>|min <temperatura>");
+    return;
+  }
   if (cmd === "/daily") {
     const toks = text.split(/\s+/);
     const arg = toks[1];
@@ -847,6 +978,10 @@ async function handleCallback(
     cfg.quietEnabled = !cfg.quietEnabled;
   } else if (data === "cb:weekly") {
     cfg.weeklySummaryEnabled = !cfg.weeklySummaryEnabled;
+  } else if (data === "cb:freebies") {
+    cfg.freebiesEnabled = !cfg.freebiesEnabled;
+  } else if (data === "cb:coupons") {
+    cfg.couponsEnabled = !cfg.couponsEnabled;
   } else {
     await tgAnswerCallback(token, cq.id);
     return;

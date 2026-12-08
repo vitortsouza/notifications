@@ -4,6 +4,7 @@ import { fetchWeather } from "./weather";
 import { daysUntil, isWeekend, localHour, localDate } from "./subs";
 import { tgSend } from "./telegram";
 import { loadState, saveState } from "./state";
+import { runDealAlerts } from "./deals";
 import type { Config } from "./config";
 import type { Env } from "./types";
 import { log, errorFields } from "./log";
@@ -189,6 +190,14 @@ export async function runHourly(env: Env): Promise<void> {
           log("error", "weather_alert_send_failed", { count: lines.length });
         }
       }
+    }
+  }
+
+  if (!quiet) {
+    try {
+      await runDealAlerts(env, cfg, state);
+    } catch (e) {
+      log("error", "deal_alerts_failed", errorFields(e));
     }
   }
 

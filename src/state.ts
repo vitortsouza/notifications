@@ -23,6 +23,14 @@ export type RuntimeState = {
   lastNotified: Record<string, string>;
   /** Alertas de cotação retidos durante o silêncio noturno, por par. */
   pendingAlerts: Record<string, string[]>;
+  /** Dedupe de ofertas: "fonte:id" -> timestamp em que foi vista. */
+  seenDeals: Record<string, number>;
+  /** Primeira varredura grava os itens atuais sem enviar (evita flood). */
+  dealsBaselineDone: boolean;
+  /** Ultima execucao bem-sucedida da checagem de ofertas. */
+  lastDealCheck: number;
+  /** Ultimo erro observado na checagem de ofertas (vazio = sem erro). */
+  lastDealError: string;
 };
 
 export const defaultState = (): RuntimeState => ({
@@ -32,6 +40,10 @@ export const defaultState = (): RuntimeState => ({
   cooldown: {},
   lastNotified: {},
   pendingAlerts: {},
+  seenDeals: {},
+  dealsBaselineDone: false,
+  lastDealCheck: 0,
+  lastDealError: "",
 });
 
 function parseState(raw: string): RuntimeState | null {
@@ -48,6 +60,10 @@ function parseState(raw: string): RuntimeState | null {
       cooldown: p.cooldown ?? {},
       lastNotified: p.lastNotified ?? {},
       pendingAlerts: p.pendingAlerts ?? {},
+      seenDeals: p.seenDeals ?? {},
+      dealsBaselineDone: p.dealsBaselineDone ?? false,
+      lastDealCheck: typeof p.lastDealCheck === "number" ? p.lastDealCheck : 0,
+      lastDealError: typeof p.lastDealError === "string" ? p.lastDealError : "",
     };
   } catch {
     return null;
