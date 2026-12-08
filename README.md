@@ -1,6 +1,6 @@
 # notifications (Cloudflare Worker)
 
-Bot do Telegram para alertas de câmbio (fiat + cripto), clima (chuva/tempestade/vento), vencimento de assinaturas e contas, com resumo diário. Roda em Cloudflare Workers com KV para configuração.
+Bot do Telegram para alertas de câmbio (fiat + 15 criptos), clima (chuva/tempestade/vento), vencimento de assinaturas e contas, ofertas/cupons do Pelando e monitoramento de preço de produtos no Pelando/Buscape. Roda em Cloudflare Workers com KV para configuração.
 
 ## Visão geral
 
@@ -11,6 +11,7 @@ Bot do Telegram para alertas de câmbio (fiat + cripto), clima (chuva/tempestade
 - Timezone padrão `America/Sao_Paulo`; dias úteis calculados em código.
 - Dedup por transição para câmbio; clima notifica uma vez por dia por tipo.
 - Mute temporário, pause/resume, modo somente dias úteis.
+- Silêncio noturno 22h–07h também cobre ofertas, cupons e watches de produto.
 
 ## Pré-requisitos (WSL Ubuntu 22.04)
 
@@ -70,7 +71,7 @@ npm run typecheck
 
 - `/start` registra o chat.
 - `/help`, `/status`, `/pause`, `/resume`
-- `/mute [all|rates|weather|reminders] [duracao]` / `/unmute [escopo]` — silencia
+- `/mute [all|rates|weather|reminders|gratis|cupons|produtos] [duracao]` / `/unmute [escopo]` — silencia
   tudo ou por tipo (ex.: `/mute clima 30m`, `/mute 2h`).
 - `/region <lat>,<lon>` — região para clima.
 - `/alert <PAR> up <v...>` / `down <v...>` / `clear` / `list` (ex.: `/alert USD/BRL up 6.00`, `/alert BTC/USD up 70000`).
@@ -84,6 +85,12 @@ npm run typecheck
 - `/bill add <nome> <DD-MM-YY> [valor]` / `remove` / `list`
 - `/daily on [hora]` / `off` — resumo diário (com cotações). Desligado, só envia lembretes de vencimento.
 - `/weekly on [hora]` / `off` — resumo semanal (domingo, padrão 18h).
+- `/gratis on|off|now` — itens gratuitos do Pelando (desligado por padrão).
+- `/cupons on|off|now` — cupons do Pelando (desligado por padrão).
+- `/cupons lojas <slug,...>` — filtra cupons por loja (ex.: `shopee,mercadolivre`); vazio/`todas` limpa.
+- `/cupons min <temperatura>` — temperatura mínima dos cupons (0 aceita todos).
+- `/watch add <id> <preco> [fontes]` — monitora produto no Pelando/Buscape (ex.: `/watch add dualsense 250`).
+- `/watch list|remove|on|off <id>` — gerencia watches; `/watch test <id|termo>` consulta sem salvar.
 - `/paid <nome>` — renova conta/assinatura por 1 mês.
 - `/reminddays <0-30>` — antecedência dos lembretes (padrão 7 dias).
 - `/toggles` — botões inline para pausar/retomar e ligar/desligar alertas.
@@ -102,21 +109,24 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
 
 - Fiat (Frankfurter): USD, BRL, EUR, GBP, JPY, CHF, CAD, AUD, CNY, MXN, HKD, SGD, KRW, INR, TRY, ZAR, NOK, SEK, DKK, PLN, CZK, HUF, RON, NZD, THB, PHP, IDR, MYR, ILS.
   (`ARS` foi removido: o Frankfurter responde 404 para essa moeda.)
-- Cripto (CoinGecko): BTC, ETH, BNB, SOL, XRP.
+- Cripto (CoinGecko, 15): BTC, ETH, BNB, SOL, XRP, XMR, ADA, DOGE, TRX, LINK, AVAX, DOT, LTC, BCH, TON.
+  XMR não tem fallback na Binance; usa CoinGecko e cache de 24h.
 
 ## Arquitetura / arquivos
 
 - `src/index.ts` — entry, webhook, comandos do bot.
-- `src/jobs.ts` — `runHourly` (câmbio + clima) e `runDaily` (subs/contas/resumo).
+- `src/jobs.ts` — `runHourly` (câmbio + clima + ofertas/watches), `runDaily` e `runWeekly`.
+- `src/deals.ts` — parser/fetch do Pelando (grátis/cupons/busca) e Buscape (`__NEXT_DATA__`).
+- `src/watch.ts` — monitores de produto, menor preço, alerta com teclado e regra de 7 dias.
 - `src/config.ts` — tipos e load/save no KV.
 - `src/rates.ts` — `fetchPrice` (fiat + cripto), listas suportadas.
 - `src/weather.ts` — `fetchWeather` (chuva, tempestade, vento).
 - `src/subs.ts` — `daysUntil`, `isWeekend`, `localHour`, `localDate`, `parseDate`.
-- `src/http.ts` — `fetchWithTimeout`, `fetchJsonWithRetry` (timeout + backoff).
-- `src/state.ts` — estado de execução separado da config (histórico, lastValue, dedup).
-- `src/telegram.ts` — `tgSend` (retry/chunking), `tgSetWebhook`.
+- `src/http.ts` — `fetchWithTimeout`, `fetchJsonWithRetry`, `fetchTextWithRetry` (timeout + backoff).
+- `src/state.ts` — estado de execução separado da config (histórico, dedup, seenDeals, watchState).
+- `src/telegram.ts` — `tgSend`/`tgSendKeyboard` (retry/chunking), `tgSetWebhook`.
 - `src/types.ts` — `Env` e `TelegramUpdate`.
-- `tests/` — Vitest para datas, chunking e pares suportados.
+- `tests/` — Vitest para datas, chunking, pares, ofertas, watches e callbacks.
 - `.github/workflows/ci.yml` — typecheck + testes (+ deploy opcional).
 - `wrangler.toml` — cron, KV binding, compatibility_date.
 
@@ -128,6 +138,10 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
 - CoinGecko (cripto, sem chave): https://api.coingecko.com
   - fallback (pares em USD): https://api.binance.com
 - Open-Meteo (clima, uso não-comercial): https://api.open-meteo.com
+- Pelando (HTML público, sem chave): https://www.pelando.com.br
+  - `/c/tudo-gratis` (grátis/cupons) e `/busca/<termo>` (produtos).
+- Buscape (HTML público, sem chave): https://www.buscape.com.br/search?q=<termo>
+  - Resultados no `__NEXT_DATA__`; Zoom e Promobit não são usados nesta versão.
 
 ## Segurança e resiliência (implementado)
 
@@ -172,6 +186,19 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
 - **Resumo diário** só inclui cotações quando está ligado; desligado, envia apenas
   "Lembretes:" quando há vencimento próximo (nunca mais cabeçalho vazio).
 - **Resumo semanal** (`/weekly`, domingo) com variação 7d e vencimentos da semana.
+- **Ofertas do Pelando** (`/gratis`, `/cupons`): desligadas por padrão, baseline na
+  primeira ativação (não reenvia itens antigos), dedup por `pelando:<id>` em
+  `state.seenDeals` (máx. 1000 / 30 dias), máx. 8 itens por mensagem por categoria,
+  filtro por loja/temperatura e mutes próprios. Falha de envio não marca como visto.
+- **Watch de produto** (`/watch`): Pelando + Buscape, máx. 10 watches, 5 por ciclo,
+  intervalo de `watchCheckHours` (padrão 3h). Alerta no menor preço ≤ alvo e **não
+  repete nos próximos 7 dias**; a mensagem tem botões "Remover alerta"/"Manter alerta"
+  e a remoção só acontece no callback `confirm:watchremove:<id>`.
+- **Scraping com limites**: HTML público com User-Agent de navegador, timeout 8s,
+  no máximo 2 tentativas, sem login e sem retry agressivo. Erros viram logs
+  (`deals_unavailable`, `pelando_parse_failed`, `buscape_parse_failed`,
+  `watch_no_results`) e `/status` mostra última checagem/erro; o preço enviado é
+  indicativo (frete/cupom podem alterar o total).
 - `/export` e `/restore` para backup manual da configuração.
 - Observabilidade do Worker habilitada (`[observability]` no `wrangler.toml`).
 - Testes unitários (Vitest) e CI (typecheck + testes) no GitHub Actions.
@@ -181,14 +208,15 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
 Chaves:
 - `config` (JSON, configuração do usuário)
 - `state` (JSON, estado de execução: `lastValue`, `history`, `above`, `cooldown`,
-  `lastNotified`, `pendingAlerts`)
+  `lastNotified`, `pendingAlerts`, `seenDeals`, `dealsBaselineDone`, `watchState`,
+  `lastDealCheck`, `lastDealError`)
 - `heartbeat` (timestamp ms da última execução do cron)
 - `price:<PAR>` (cache de cotação, TTL 24h)
 - `config:bak` (versão anterior da config), `state:bak` (versão anterior do estado)
   e `config:corrupt:<ts>` (diagnóstico)
 
 Campos de `config`:
-- `chatId`, `paused`, `mutedUntil`, `timezone`, `weekdaysOnly`
+- `chatId`, `paused`, `mutedUntil`, `mute*Until`, `timezone`, `weekdaysOnly`
 - `region: { lat, lon }`
 - `rainEnabled`, `stormEnabled`, `heavyRainEnabled`, `windEnabled`, `windThreshold`
 - `thresholds: { "USD/BRL": { up, down } }`
@@ -196,6 +224,10 @@ Campos de `config`:
 - `dailySummaryEnabled`, `dailySummaryHour`
 - `quietEnabled`, `quietStart`, `quietEnd`
 - `remindDays`, `weeklySummaryEnabled`, `weeklySummaryHour`, `quietMigrated`
+- `freebiesEnabled=false`, `couponsEnabled=false`, `couponStores`,
+  `couponMinTemperature`
+- `productWatches: [{ id, name, query, target, sources, enabled }]` (máx. 10)
+  e `watchCheckHours` (padrão 3)
 
 ## Manutenção / deploy
 
@@ -262,6 +294,9 @@ Em 2026-12-07 foram aplicados: silêncio noturno 22h–07h por padrão (com rete
 alertas), clima agrupado numa mensagem, correção do resumo diário desligado,
 `/reminddays`, `/paid`, resumo semanal, toggles de silêncio/semanal, testes dos jobs
 e `scripts/deploy.sh --versions|--rollback`.
+Em 2026-12-08 foram aplicados: 15 criptos (incluindo XMR), grátis/cupons do Pelando,
+monitores de produto no Pelando/Buscape com toggle de remoção, dedupe/baseline,
+filtros, mutes e testes de parsing/callbacks.
 O que permanece:
 
 ### Curto prazo
@@ -283,6 +318,9 @@ O que permanece:
    o modelo de segurança (single-owner) e exigir migração de `config`/`state` por chat.
 5. **UI de clima configurável** (temperatura, UV, qualidade do ar, probabilidade
    de chuva) e portfólio cripto — feature nova, requer mais chamadas de API.
+6. **Promobit/Zoom como fontes adicionais** — Promobit não tem endpoint público
+   estável para resultados e Zoom ficou fora por decisão de escopo; só incluir após
+   validar API/HTML e limites de CPU/subrequests do Worker.
 
 ## Observações
 

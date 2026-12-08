@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-12-08 — 15 criptos, ofertas do Pelando e watch de produtos
+
+### Criptos
+- `SUPPORTED_CRYPTO` passa de 5 para **15**: BTC, ETH, BNB, SOL, XRP, XMR, ADA,
+  DOGE, TRX, LINK, AVAX, DOT, LTC, BCH, TON.
+- XMR usa CoinGecko e cache de 24h; não há fallback Binance para XMR.
+
+### Ofertas (grátis/cupons)
+- `/gratis on|off|now` e `/cupons on|off|now`, **desligados por padrão**.
+- `/cupons lojas <slug,...>` e `/cupons min <temperatura>`.
+- Fonte: Pelando `/c/tudo-gratis` (HTML público, sem API). Parser extrai
+  `astro-island`/`initialDeals` e monta link `https://www.pelando.com.br/d/<slug>`.
+- Primeira varredura cria baseline sem enviar itens antigos; dedup por
+  `pelando:<id>` em `state.seenDeals` (máx. 1000 / 30 dias).
+- Máx. 8 itens por mensagem por categoria; falha de envio não marca como visto.
+- `/toggles` ganhou botões "Gratis" e "Cupons"; `/mute gratis|cupons` e
+  `/mute produtos` são escopos separados; silêncio 22h–07h também bloqueia ofertas.
+
+### Watch de produto
+- `/watch add <id> <preco> [pelando,buscape]`, `list`, `remove`, `on|off`, `test`.
+- Fontes: busca do Pelando (`/busca/<termo>`) e Buscape (`/search?q=<termo>`,
+  via `__NEXT_DATA__`). Promobit ficou fora (sem endpoint público estável).
+- Máx. 10 watches, 5 por ciclo, intervalo `watchCheckHours` (padrão 3h).
+- Alerta no menor preço ≤ alvo; **não repete nos próximos 7 dias**.
+- Mensagem inclui botão "🗑️ Remover alerta"; a remoção só acontece no callback
+  `confirm:watchremove:<id>`. "✅ Manter alerta" só responde ao callback.
+- Preço é indicativo (frete/cupom podem alterar o total) e inclui link da fonte.
+
+### Qualidade
+- 51 testes passando (8 arquivos), incluindo parser Pelando/Buscape, baseline,
+  filtros, dedup, watch 7 dias, mute, quiet e callbacks de remoção.
+- Logs estruturados para falhas de fetch/parse/envio de ofertas e watches.
+
 ## 2026-12-07 — Silêncio noturno, resumos e lembretes
 
 ### Correções
