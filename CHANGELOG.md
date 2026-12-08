@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-08 (2) — Busca do Pelando corrigida e documentação no Telegram
+
+- `parsePelandoDeals` agora suporta os dois layouts reais do Pelando:
+  - feed `/c/tudo-gratis` → `initialDeals`;
+  - busca `/busca/<termo>` → `initialData.deals.deals`.
+  Isso corrige `/watch test dualsense` retornando "Nenhum preco encontrado".
+- `/watch test` continua **imediato** (não depende do intervalo `watchCheckHours` de 3h)
+  e agora responde com diagnóstico por fonte (`fetched/matched` ou `fetch_failed`).
+- `InlineKeyboard` passou a aceitar botões com `url`, além de `callback_data`.
+- `/toggles` ganhou o botão **📖 Documentação e exemplos** abrindo o README no GitHub;
+  novo comando `/docs` envia o mesmo link.
+- README virou referência completa de comandos, parâmetros e exemplos, com link público:
+  https://github.com/vitortsouza/notifications/blob/main/README.md
+- Testes novos para o layout `initialData.deals.deals` e para o diagnóstico por fonte.
+
 ## 2026-12-08 — 15 criptos, ofertas do Pelando e watch de produtos
 
 ### Criptos

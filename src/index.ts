@@ -5,12 +5,14 @@ import { loadState, saveState } from "./state";
 import { SUPPORTED_FIAT, SUPPORTED_CRYPTO, isSupportedPair, getPrice, normalizePair } from "./rates";
 import { fetchWeather } from "./weather";
 import { fetchPelandoDeals, formatDealMessage } from "./deals";
-import { fetchWatchDeals } from "./watch";
+import { fetchWatchDealsDetailed } from "./watch";
 import { daysUntil, parseDate, localDate } from "./subs";
 import type { Env, TelegramUpdate } from "./types";
 import { log, errorFields } from "./log";
 
 export { Env };
+
+const README_URL = "https://github.com/vitortsouza/notifications/blob/main/README.md";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -40,6 +42,7 @@ function toggleKeyboard(cfg: Config): InlineKeyboard {
       { text: `${mark(cfg.freebiesEnabled)} Gratis`, callback_data: "cb:freebies" },
       { text: `${mark(cfg.couponsEnabled)} Cupons`, callback_data: "cb:coupons" },
     ],
+    [{ text: "📖 Documentacao e exemplos", url: README_URL }],
   ];
 }
 
@@ -52,6 +55,7 @@ function toggleText(cfg: Config): string {
     `Resumo diario: ${cfg.dailySummaryEnabled ? "on" : "off"} (${cfg.dailySummaryHour}h)`,
     `Silencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"} | Resumo semanal: ${cfg.weeklySummaryEnabled ? "on" : "off"}`,
     `Gratis: ${cfg.freebiesEnabled ? "on" : "off"} | Cupons: ${cfg.couponsEnabled ? "on" : "off"}`,
+    `Documentacao completa: ${README_URL}`,
   ].join("\n");
 }
 
@@ -276,7 +280,17 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         "/export [csv] - exporta a configuracao (JSON) ou o historico (CSV)",
         "/restore <json> - restaura a configuracao (use o JSON do /export)",
         "/notify - teste",
+        "/docs - documentacao completa, parametros e exemplos",
       ].join("\n"),
+    );
+    return;
+  }
+  if (cmd === "/docs") {
+    await tgSendKeyboard(
+      token,
+      chatId,
+      `Documentacao completa (comandos, parametros e exemplos):\n${README_URL}`,
+      [[{ text: "📖 Abrir README no GitHub", url: README_URL }]],
     );
     return;
   }
@@ -847,9 +861,16 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
       }
       const existing = cfg.productWatches.find((watch) => watch.id === raw.toLowerCase());
       const query = existing?.query ?? raw;
-      const deals = await fetchWatchDeals(query, existing?.sources ?? ["pelando", "buscape"]);
+      const result = await fetchWatchDealsDetailed(query, existing?.sources ?? ["pelando", "buscape"]);
+      const { deals } = result;
       if (!deals.length) {
-        await reply(`Nenhum preco encontrado para "${query}" nas fontes selecionadas.`);
+        const diagnostics = result.sources.map((source) => {
+          if (source.error) return `${source.source}: falha na consulta (${source.error})`;
+          return `${source.source}: ${source.matched}/${source.fetched} com preco e termo correspondente`;
+        });
+        await reply(
+          `Nenhum preco encontrado para "${query}" nas fontes selecionadas.\n${diagnostics.join("\n")}`,
+        );
         return;
       }
       const best = deals.reduce((acc, deal) => (deal.price! < acc.price! ? deal : acc));

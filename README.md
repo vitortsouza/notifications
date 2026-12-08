@@ -69,37 +69,51 @@ npm run typecheck
 
 ## Comandos do bot
 
-- `/start` registra o chat.
-- `/help`, `/status`, `/pause`, `/resume`
-- `/mute [all|rates|weather|reminders|gratis|cupons|produtos] [duracao]` / `/unmute [escopo]` — silencia
-  tudo ou por tipo (ex.: `/mute clima 30m`, `/mute 2h`).
-- `/region <lat>,<lon>` — região para clima.
-- `/alert <PAR> up <v...>` / `down <v...>` / `clear` / `list` (ex.: `/alert USD/BRL up 6.00`, `/alert BTC/USD up 70000`).
-- `/currencies` — moedas fiat e criptos suportados.
-- `/quote <PAR ou MOEDA>` — cotação atual (ex.: `/quote USD`, `/quote BTC`).
-- `/history <PAR ou MOEDA>` — histórico de cotação (até 30 dias).
-- `/rain on|off`, `/storm on|off`, `/heavy on|off`, `/wind on|off` (alertas severos individualmente).
-- `/wind threshold <km/h>` — limiar de vento.
-- `/weekdays on|off` — alertas apenas em dias úteis.
-- `/subs add <nome> <DD-MM-YY>` / `remove` / `list`
-- `/bill add <nome> <DD-MM-YY> [valor]` / `remove` / `list`
-- `/daily on [hora]` / `off` — resumo diário (com cotações). Desligado, só envia lembretes de vencimento.
-- `/weekly on [hora]` / `off` — resumo semanal (domingo, padrão 18h).
-- `/gratis on|off|now` — itens gratuitos do Pelando (desligado por padrão).
-- `/cupons on|off|now` — cupons do Pelando (desligado por padrão).
-- `/cupons lojas <slug,...>` — filtra cupons por loja (ex.: `shopee,mercadolivre`); vazio/`todas` limpa.
-- `/cupons min <temperatura>` — temperatura mínima dos cupons (0 aceita todos).
-- `/watch add <id> <preco> [fontes]` — monitora produto no Pelando/Buscape (ex.: `/watch add dualsense 250`).
-- `/watch list|remove|on|off <id>` — gerencia watches; `/watch test <id|termo>` consulta sem salvar.
-- `/paid <nome>` — renova conta/assinatura por 1 mês.
-- `/reminddays <0-30>` — antecedência dos lembretes (padrão 7 dias).
-- `/toggles` — botões inline para pausar/retomar e ligar/desligar alertas.
-- `/quiet on [inicio] [fim]` / `off` — horário de silêncio (padrão ligado, 22h–07h: só envia entre 07:00 e 22:00).
-- `/cooldown <horas>` — intervalo mínimo entre alertas do mesmo par (0 desativa).
-- `/export` — envia a configuração em JSON (para backup).
-- `/export csv` — envia o histórico de cotações em CSV.
-- `/restore <json>` — restaura a configuração a partir do JSON do `/export` (não troca o dono).
-- `/notify` — teste.
+Link público da documentação (também disponível no botão **📖 Documentação e exemplos** do `/toggles` e no comando `/docs`):
+
+```text
+https://github.com/vitortsouza/notifications/blob/main/README.md
+```
+
+| Comando | Parâmetros | Exemplo | O que faz |
+|---|---|---|---|
+| `/start` | — | `/start` | Registra o primeiro chat como dono do bot. |
+| `/help` | — | `/help` | Lista resumida dos comandos. |
+| `/docs` | — | `/docs` | Envia o link completo desta documentação com botão para abrir. |
+| `/status` | — | `/status` | Mostra estado, mutes, silêncio, alertas, ofertas e watches. |
+| `/toggles` | — | `/toggles` | Teclado inline com pause/resume, alertas, ofertas e botão de documentação. |
+| `/pause` | — | `/pause` | Pausa todos os envios automáticos. |
+| `/resume` | — | `/resume` | Retoma os envios. |
+| `/mute` | `[all\|rates\|weather\|reminders\|gratis\|cupons\|produtos] [30m\|2h\|1d]` | `/mute 2h`, `/mute clima 30m`, `/mute produtos 1d` | Silencia tudo ou um escopo por tempo. Padrão: 1h. |
+| `/unmute` | `[escopo]` | `/unmute rates`, `/unmute` | Remove mute do escopo (sem argumento, remove todos). |
+| `/region` | `<lat>,<lon>` | `/region -23.55,-46.63` | Define a região usada pelo clima. |
+| `/alert` | `<PAR> up <v...> \| down <v...> \| clear \| list` | `/alert USD/BRL up 6.00 6.10`, `/alert XMR/USD down 150`, `/alert BTC/USD clear`, `/alert list` | Configura/remove limiares de câmbio/cripto. `clear` pede confirmação. |
+| `/currencies` | — | `/currencies` | Lista fiat e as 15 criptos suportadas. |
+| `/quote` | `<PAR ou MOEDA>` | `/quote USD/BRL`, `/quote BTC`, `/quote XMR` | Cotação atual com variação do histórico; grava histórico. |
+| `/history` | `<PAR ou MOEDA>` | `/history USD/BRL` | Histórico recente (até 14 linhas). |
+| `/rain` | `on\|off` | `/rain off` | Liga/desliga alerta de chuva. |
+| `/storm` | `on\|off` | `/storm on` | Liga/desliga alerta de tempestade. |
+| `/heavy` | `on\|off` | `/heavy on` | Liga/desliga alerta de chuva forte. |
+| `/wind` | `on\|off \| threshold <km/h>` | `/wind on`, `/wind threshold 45` | Liga/desliga vento forte ou define o limiar. |
+| `/weekdays` | `on\|off` | `/weekdays on` | Alertas automáticos só em dias úteis. |
+| `/subs` | `add <nome> <DD-MM-YY> \| remove <nome> \| list` | `/subs add Netflix 31-12-26` | Gerencia assinaturas e lembretes de vencimento. |
+| `/bill` | `add <nome> <DD-MM-YY> [valor] \| remove <nome> \| list` | `/bill add Luz 10-01-27 149.90` | Gerencia contas; `remove` pede confirmação. |
+| `/paid` | `<nome>` | `/paid Netflix` | Renova a data da conta/assinatura em 1 mês. |
+| `/reminddays` | `<0-30>` | `/reminddays 3` | Antecedência dos lembretes de vencimento. |
+| `/daily` | `on [hora] \| off` | `/daily on 9`, `/daily off` | Resumo diário com cotações; desligado envia só lembretes. |
+| `/weekly` | `on [hora] \| off` | `/weekly on 18` | Resumo semanal aos domingos, padrão 18h. |
+| `/quiet` | `on [inicio] [fim] \| off` | `/quiet on 22 7`, `/quiet off` | Silêncio noturno; padrão ligado 22h–07h. |
+| `/cooldown` | `<0-168>` | `/cooldown 6` | Intervalo mínimo entre alertas do mesmo par; 0 desativa. |
+| `/gratis` | `on\|off\|now` | `/gratis on`, `/gratis now` | Ofertas gratuitas do Pelando. `now` consulta na hora, sem baseline. |
+| `/cupons` | `on\|off\|now\|lojas <slug,...>\|min <temp>` | `/cupons on`, `/cupons lojas shopee,mercadolivre`, `/cupons min 50` | Cupons do Pelando, desligados por padrão. |
+| `/watch add` | `<id> <preco-alvo> [pelando,buscape]` | `/watch add dualsense 250`, `/watch add dualsense 250 pelando` | Cria monitor de produto; máx. 10. |
+| `/watch list` | — | `/watch list` | Lista watches, alvo, fontes e termo. |
+| `/watch remove` | `<id>` | `/watch remove dualsense` | Remove imediatamente. |
+| `/watch on\|off` | `<id>` | `/watch off dualsense` | Liga/desliga um watch. |
+| `/watch test` | `<id\|termo>` | `/watch test dualsense` | **Consulta imediata**, não espera o intervalo de 3h; mostra diagnóstico por fonte. |
+| `/export` | `[csv]` | `/export`, `/export csv` | Exporta config JSON ou histórico de cotações CSV. |
+| `/restore` | `<json do /export>` | `/restore {"paused":false,...}` | Restaura config sanitizada; nunca troca o dono. |
+| `/notify` | — | `/notify` | Envia mensagem de teste. |
 
 ## Datas
 
@@ -139,7 +153,8 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
   - fallback (pares em USD): https://api.binance.com
 - Open-Meteo (clima, uso não-comercial): https://api.open-meteo.com
 - Pelando (HTML público, sem chave): https://www.pelando.com.br
-  - `/c/tudo-gratis` (grátis/cupons) e `/busca/<termo>` (produtos).
+  - `/c/tudo-gratis` usa `astro-island` com `initialDeals` (grátis/cupons).
+  - `/busca/<termo>` usa `astro-island` com `initialData.deals.deals` (produtos).
 - Buscape (HTML público, sem chave): https://www.buscape.com.br/search?q=<termo>
   - Resultados no `__NEXT_DATA__`; Zoom e Promobit não são usados nesta versão.
 
@@ -169,8 +184,9 @@ Padrão de entrada: `DD-MM-YY` (aceita também `DD-MM-YYYY`, `DD/MM/YY`, `YYYY-M
   caírem, o último valor é usado e a mensagem avisa "(defasado)".
 - **Cooldown configurável** (`/cooldown`, padrão 6h) e aviso de retorno ao normal
   quando o preço volta abaixo de um limiar `up` já alertado.
-- **Teclados inline** (`/toggles`) para pausar e alternar alertas, e confirmação
-  por botão em `/alert ... clear` e `/bill remove`.
+- **Teclados inline** (`/toggles`) para pausar e alternar alertas, botão de URL para
+  a documentação completa no GitHub, e confirmação por botão em `/alert ... clear`,
+  `/bill remove` e remoção de watch.
 - **Backup do estado** em `state:bak` (além de `config:bak`), com restauração
   automática se o JSON principal estiver inválido.
 - **`/restore` sanitizado**: valida tipos, horas, coordenadas, datas e limiares e
@@ -268,6 +284,11 @@ curl -s https://notifications.sky-rel-9ae.workers.dev/health
 
 - `/help` não responde: normalizar comando (strip `@username` e args) já implementado; verificar `wrangler tail` e logs.
 - `/quote` falha: par precisa ter `/` ou moeda única suportada; verificar conectividade às APIs.
+- `/watch test dualsense` diz "Nenhum preco encontrado": o teste é imediato e não depende
+  do intervalo de 3h. A resposta mostra `fetched/matched` por fonte ou `fetch_failed`.
+  `fetched=0` pode indicar mudança de layout/bloqueio; `matched=0` com `fetched>0`
+  indica que os títulos não continham o termo ou não tinham preço. Tente um termo mais
+  simples ou apenas `pelando`/`buscape` em `/watch add`.
 - Cron não dispara localmente: usar `curl "http://localhost:8787/__scheduled?cron=0+*+*+*+*"`.
 - Wrangler lento no `/mnt/c`: usar cópia em `/home/vitor` (ver Manutenção).
   Sintoma típico: `npx wrangler deploy`/`whoami` fica **pendurado sem saída** e o

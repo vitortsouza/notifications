@@ -19,7 +19,15 @@ export function chunkText(text: string, limit = MAX_MESSAGE_LENGTH): string[] {
   return chunks;
 }
 
-export type InlineKeyboard = { text: string; callback_data: string }[][];
+export type InlineKeyboardButton = {
+  text: string;
+  /** Botao de acao interna. */
+  callback_data?: string;
+  /** Botao que abre uma URL publica (ex.: documentacao no GitHub). */
+  url?: string;
+};
+
+export type InlineKeyboard = InlineKeyboardButton[][];
 
 function retryAfterSeconds(body: string): number | null {
   try {

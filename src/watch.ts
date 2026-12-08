@@ -23,29 +23,54 @@ function fmtUtc(ts: number): string {
   return new Date(ts).toISOString().slice(0, 16).replace("T", " ") + "Z";
 }
 
+export type WatchSourceStatus = {
+  source: ProductSource;
+  fetched: number;
+  matched: number;
+  error?: "fetch_failed" | "exception";
+};
+
+export type WatchSearch = {
+  deals: Deal[];
+  sources: WatchSourceStatus[];
+};
+
+/** Busca o termo nas fontes e mantém diagnostico por fonte para /watch test. */
+export async function fetchWatchDealsDetailed(
+  query: string,
+  sources: ProductSource[] = ["pelando", "buscape"],
+): Promise<WatchSearch> {
+  const perSource = await Promise.all(
+    sources.map(async (source): Promise<{ deals: Deal[]; status: WatchSourceStatus }> => {
+      try {
+        const raw = source === "pelando"
+          ? await fetchPelandoDeals(pelandoSearchUrl(query))
+          : await fetchBuscapeSearch(query);
+        if (raw === null) {
+          return { deals: [], status: { source, fetched: 0, matched: 0, error: "fetch_failed" } };
+        }
+        const deals = raw.filter(
+          (deal) => typeof deal.price === "number" && deal.price > 0 && dealMatchesQuery(deal, query),
+        );
+        return { deals, status: { source, fetched: raw.length, matched: deals.length } };
+      } catch (e) {
+        log("error", "watch_source_failed", { source, query, ...errorFields(e) });
+        return { deals: [], status: { source, fetched: 0, matched: 0, error: "exception" } };
+      }
+    }),
+  );
+  return {
+    deals: perSource.flatMap((result) => result.deals),
+    sources: perSource.map((result) => result.status),
+  };
+}
+
 /** Busca o termo nas fontes do watch e retorna somente resultados com preco. */
 export async function fetchWatchDeals(
   query: string,
   sources: ProductSource[] = ["pelando", "buscape"],
 ): Promise<Deal[]> {
-  const perSource = await Promise.all(
-    sources.map(async (source): Promise<Deal[]> => {
-      try {
-        if (source === "pelando") {
-          const deals = await fetchPelandoDeals(pelandoSearchUrl(query));
-          return deals ?? [];
-        }
-        const deals = await fetchBuscapeSearch(query);
-        return deals ?? [];
-      } catch (e) {
-        log("error", "watch_source_failed", { source, query, ...errorFields(e) });
-        return [];
-      }
-    }),
-  );
-  return perSource
-    .flat()
-    .filter((deal) => typeof deal.price === "number" && deal.price > 0 && dealMatchesQuery(deal, query));
+  return (await fetchWatchDealsDetailed(query, sources)).deals;
 }
 
 export function watchAlertKeyboard(watchId: string): InlineKeyboard {

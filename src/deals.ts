@@ -33,6 +33,7 @@ function decodeHtmlEntities(raw: string): string {
   return raw
     .replace(/&quot;/g, '"')
     .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
@@ -116,19 +117,32 @@ function normalizePelandoDeal(raw: UnknownRecord): Deal | null {
   };
 }
 
-/** Extrai os cards de qualquer pagina Pelando com `initialDeals` (feed ou busca). */
+/**
+ * Extrai cards de qualquer pagina Pelando. O feed usa `initialDeals`; a busca
+ * usa `initialData.deals.deals` (layout observado em 2026-12-08).
+ */
+function rawDealsFromProps(props: UnknownRecord): unknown[] | null {
+  if (Array.isArray(props.initialDeals)) return props.initialDeals;
+  const initialData = asRecord(props.initialData);
+  const dealsWrapper = asRecord(initialData?.deals);
+  if (dealsWrapper && Array.isArray(dealsWrapper.deals)) return dealsWrapper.deals;
+  return null;
+}
+
 export function parsePelandoDeals(html: string): Deal[] {
   for (const match of html.matchAll(/<astro-island\b[^>]*>/g)) {
     const tag = match[0];
-    if (!tag.includes("initialDeals")) continue;
+    if (!tag.includes("initialDeals") && !tag.includes("initialData")) continue;
     const propsMatch = tag.match(/\bprops="([^"]*)"/);
     if (!propsMatch) continue;
     try {
       const decoded = decodeAstroValue(JSON.parse(decodeHtmlEntities(propsMatch[1])));
       const props = asRecord(decoded);
-      if (!props || !Array.isArray(props.initialDeals)) continue;
+      if (!props) continue;
+      const rawDeals = rawDealsFromProps(props);
+      if (!rawDeals) continue;
       const deals: Deal[] = [];
-      for (const raw of props.initialDeals) {
+      for (const raw of rawDeals) {
         const record = asRecord(raw);
         if (!record) continue;
         const deal = normalizePelandoDeal(record);

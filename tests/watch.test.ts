@@ -14,8 +14,8 @@ vi.mock("../src/telegram", () => ({
 import { defaultConfig } from "../src/config";
 import type { ProductWatch } from "../src/config";
 import { defaultState } from "../src/state";
-import { parseBuscapeSearch } from "../src/deals";
-import { runWatches, watchAlertKeyboard } from "../src/watch";
+import { parseBuscapeSearch, parsePelandoDeals } from "../src/deals";
+import { fetchWatchDealsDetailed, runWatches, watchAlertKeyboard } from "../src/watch";
 import type { Env } from "../src/types";
 
 function astroEncode(value: unknown): unknown {
@@ -32,6 +32,15 @@ function pelandoHtml(deals: Record<string, unknown>[]): string {
   const props = JSON.stringify({ initialDeals: astroEncode(deals) })
     .replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;");
+  return `<astro-island props="${props}"></astro-island>`;
+}
+
+function pelandoSearchHtml(deals: Record<string, unknown>[]): string {
+  // Layout real da busca: initialData.deals.deals, diferente do feed.
+  const props = JSON.stringify({
+    initialQuery: [0, "dualsense"],
+    initialData: [0, { deals: [0, { deals: astroEncode(deals) }] }],
+  }).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
   return `<astro-island props="${props}"></astro-island>`;
 }
 
@@ -103,6 +112,29 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("parsePelandoDeals", () => {
+  it("extrai a busca do Pelando pelo caminho initialData.deals.deals", () => {
+    const deals = parsePelandoDeals(pelandoSearchHtml([pelandoDeal(336)]));
+    expect(deals).toHaveLength(1);
+    expect(deals[0]).toMatchObject({ source: "pelando", price: 336, title: "Controle DualSense PS5" });
+  });
+});
+
+describe("fetchWatchDealsDetailed", () => {
+  it("informa fetched/matched e falha por fonte", async () => {
+    fetchText.mockImplementation(async (url: string) => {
+      if (url.includes("buscape")) return null;
+      return pelandoSearchHtml([pelandoDeal(300), pelandoDeal(200)]);
+    });
+    const result = await fetchWatchDealsDetailed("dualsense", ["pelando", "buscape"]);
+    expect(result.deals).toHaveLength(2);
+    expect(result.sources).toEqual([
+      { source: "pelando", fetched: 2, matched: 2 },
+      { source: "buscape", fetched: 0, matched: 0, error: "fetch_failed" },
+    ]);
+  });
 });
 
 describe("parseBuscapeSearch", () => {
