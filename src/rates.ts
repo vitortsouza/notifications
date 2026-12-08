@@ -7,6 +7,16 @@ const CRYPTO: Record<string, string> = {
   BNB: "binancecoin",
   SOL: "solana",
   XRP: "ripple",
+  XMR: "monero",
+  ADA: "cardano",
+  DOGE: "dogecoin",
+  TRX: "tron",
+  LINK: "chainlink",
+  AVAX: "avalanche-2",
+  DOT: "polkadot",
+  LTC: "litecoin",
+  BCH: "bitcoin-cash",
+  TON: "the-open-network",
 };
 
 export const SUPPORTED_CRYPTO = Object.keys(CRYPTO);

@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { isSupportedPair, isCrypto, SUPPORTED_FIAT } from "../src/rates";
+import {
+  isSupportedPair,
+  isCrypto,
+  normalizePair,
+  SUPPORTED_CRYPTO,
+  SUPPORTED_FIAT,
+} from "../src/rates";
 
 describe("isSupportedPair", () => {
   it("aceita fiat/fiat e cripto/fiat suportados", () => {
@@ -23,5 +29,21 @@ describe("isSupportedPair", () => {
   it("isCrypto e case-insensitive", () => {
     expect(isCrypto("btc")).toBe(true);
     expect(isCrypto("USD")).toBe(false);
+  });
+});
+
+describe("criptos suportadas", () => {
+  it("expoe 15 moedas incluindo XMR", () => {
+    expect(SUPPORTED_CRYPTO).toHaveLength(15);
+    expect(SUPPORTED_CRYPTO).toEqual(expect.arrayContaining([
+      "BTC", "ETH", "BNB", "SOL", "XRP", "XMR", "ADA", "DOGE",
+      "TRX", "LINK", "AVAX", "DOT", "LTC", "BCH", "TON",
+    ]));
+  });
+
+  it("normaliza cripto sem par para USD", () => {
+    expect(normalizePair("xmr")).toBe("XMR/USD");
+    expect(isSupportedPair("XMR/USD")).toBe(true);
+    expect(isSupportedPair("xmr/brl")).toBe(true);
   });
 });
