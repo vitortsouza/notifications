@@ -9,6 +9,17 @@ export type Bill = { name: string; date: string; amount?: number };
 
 export type HistoryEntry = { date: string; value: number };
 
+export type ProductSource = "pelando" | "buscape";
+
+export type ProductWatch = {
+  id: string;
+  name: string;
+  query: string;
+  target: number;
+  sources: ProductSource[];
+  enabled: boolean;
+};
+
 export type Config = {
   chatId?: number;
   paused: boolean;
@@ -18,6 +29,7 @@ export type Config = {
   muteRemindersUntil?: number;
   muteFreebiesUntil?: number;
   muteCouponsUntil?: number;
+  muteProductsUntil?: number;
   timezone: string;
   weekdaysOnly: boolean;
   region?: { lat: number; lon: number };
@@ -47,6 +59,10 @@ export type Config = {
   couponStores: string[];
   /** Temperatura minima para cupons; 0 aceita todos. */
   couponMinTemperature: number;
+  /** Monitores de preco por produto (Pelando/Buscape). */
+  productWatches: ProductWatch[];
+  /** Intervalo minimo em horas entre checagens do mesmo watch. */
+  watchCheckHours: number;
   /** Marca a migracao que liga o silencio noturno em configs antigas. */
   quietMigrated?: boolean;
 };
@@ -76,6 +92,8 @@ export const defaultConfig = (): Config => ({
   couponsEnabled: false,
   couponStores: [],
   couponMinTemperature: 0,
+  productWatches: [],
+  watchCheckHours: 3,
   quietMigrated: true,
 });
 
@@ -221,6 +239,12 @@ export function sanitizeConfig(input: unknown, chatId: number): Config {
       c.couponMinTemperature >= 0 && c.couponMinTemperature <= 10000
         ? c.couponMinTemperature
         : base.couponMinTemperature,
+    productWatches: [],
+    watchCheckHours:
+      typeof c.watchCheckHours === "number" && Number.isInteger(c.watchCheckHours) &&
+      c.watchCheckHours >= 1 && c.watchCheckHours <= 24
+        ? c.watchCheckHours
+        : base.watchCheckHours,
     quietMigrated: true,
   };
 
@@ -266,6 +290,29 @@ export function sanitizeConfig(input: unknown, chatId: number): Config {
       }
     }
   }
+  if (Array.isArray(c.productWatches)) {
+    for (const raw of c.productWatches.slice(0, 10)) {
+      if (!raw || typeof raw !== "object") continue;
+      const w = raw as Record<string, unknown>;
+      const id = typeof w.id === "string" ? w.id.trim().toLowerCase() : "";
+      const name = typeof w.name === "string" ? w.name.trim() : "";
+      const query = typeof w.query === "string" ? w.query.trim() : "";
+      const target = w.target;
+      if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(id) || !name || !query) continue;
+      if (typeof target !== "number" || !Number.isFinite(target) || target <= 0 || target > 1e9) continue;
+      const sources = Array.isArray(w.sources)
+        ? [...new Set(w.sources.filter((s): s is ProductSource => s === "pelando" || s === "buscape"))]
+        : [];
+      cfg.productWatches.push({
+        id,
+        name,
+        query,
+        target,
+        sources: sources.length ? sources : ["pelando", "buscape"],
+        enabled: typeof w.enabled === "boolean" ? w.enabled : true,
+      });
+    }
+  }
   for (const key of [
     "mutedUntil",
     "muteRatesUntil",
@@ -273,6 +320,7 @@ export function sanitizeConfig(input: unknown, chatId: number): Config {
     "muteRemindersUntil",
     "muteFreebiesUntil",
     "muteCouponsUntil",
+    "muteProductsUntil",
   ] as const) {
     const value = c[key];
     if (typeof value === "number" && Number.isFinite(value)) cfg[key] = value;

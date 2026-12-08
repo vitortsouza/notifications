@@ -31,6 +31,17 @@ export type RuntimeState = {
   lastDealCheck: number;
   /** Ultimo erro observado na checagem de ofertas (vazio = sem erro). */
   lastDealError: string;
+  /** Estado por monitor de produto, indexado por watch.id. */
+  watchState: Record<string, {
+    bestPrice?: number;
+    bestSource?: string;
+    bestTitle?: string;
+    bestUrl?: string;
+    lastCheck?: number;
+    lastAlertAt?: number;
+    lastAlertPrice?: number;
+    lastError?: string;
+  }>;
 };
 
 export const defaultState = (): RuntimeState => ({
@@ -44,6 +55,7 @@ export const defaultState = (): RuntimeState => ({
   dealsBaselineDone: false,
   lastDealCheck: 0,
   lastDealError: "",
+  watchState: {},
 });
 
 function parseState(raw: string): RuntimeState | null {
@@ -64,6 +76,7 @@ function parseState(raw: string): RuntimeState | null {
       dealsBaselineDone: p.dealsBaselineDone ?? false,
       lastDealCheck: typeof p.lastDealCheck === "number" ? p.lastDealCheck : 0,
       lastDealError: typeof p.lastDealError === "string" ? p.lastDealError : "",
+      watchState: p.watchState ?? {},
     };
   } catch {
     return null;

@@ -153,6 +153,68 @@ export function pelandoSearchUrl(query: string): string {
   return `${PELANDO_BASE}/busca/${encodeURIComponent(query.trim())}`;
 }
 
+const BUSCAPE_BASE = "https://www.buscape.com.br";
+
+export function buscapeSearchUrl(query: string): string {
+  return `${BUSCAPE_BASE}/search?q=${encodeURIComponent(query.trim())}`;
+}
+
+/** Busca do Buscape: resultados vem no __NEXT_DATA__ da pagina Next.js. */
+export function parseBuscapeSearch(html: string): Deal[] {
+  const match = html.match(/<script[^>]*id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!match) return [];
+  try {
+    const data = JSON.parse(match[1]) as UnknownRecord;
+    const props = asRecord(data.props);
+    const redux = asRecord(props?.initialReduxState);
+    const hitsContainer = asRecord(redux?.hits);
+    const hits = hitsContainer?.hits;
+    if (!Array.isArray(hits)) return [];
+    const deals: Deal[] = [];
+    for (const raw of hits) {
+      const hit = asRecord(raw);
+      if (!hit) continue;
+      const title = optionalString(hit.name) ?? optionalString(hit.title);
+      const price = optionalNumber(hit.price);
+      if (!title || price === undefined || price <= 0) continue;
+      const id = optionalString(hit.objectId) ?? optionalString(hit.id) ?? optionalString(hit.url);
+      if (!id) continue;
+      const rawUrl = optionalString(hit.url);
+      const url = rawUrl
+        ? rawUrl.startsWith("http") ? rawUrl : `${BUSCAPE_BASE}${rawUrl.startsWith("/") ? "" : "/"}${rawUrl}`
+        : BUSCAPE_BASE;
+      const bestOffer = asRecord(hit.bestOffer);
+      deals.push({
+        source: "buscape",
+        id,
+        title,
+        url,
+        price,
+        storeName: optionalString(bestOffer?.merchantName),
+        kind: "promotion",
+      });
+    }
+    return deals;
+  } catch (e) {
+    log("error", "buscape_parse_failed", errorFields(e));
+    return [];
+  }
+}
+
+export async function fetchBuscapeSearch(query: string): Promise<Deal[] | null> {
+  const html = await fetchTextWithRetry(buscapeSearchUrl(query));
+  if (html === null) return null;
+  return parseBuscapeSearch(html);
+}
+
+/** Filtra resultados pelo termo para evitar acessorios/resultados irrelevantes. */
+export function dealMatchesQuery(deal: Deal, query: string): boolean {
+  const tokens = query.toLowerCase().split(/[^a-z0-9]+/i).filter(Boolean);
+  if (!tokens.length) return true;
+  const title = deal.title.toLowerCase();
+  return tokens.every((token) => title.includes(token));
+}
+
 function isMutedUntil(ts?: number): boolean {
   return !!ts && Date.now() < ts;
 }

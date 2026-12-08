@@ -66,6 +66,21 @@ describe("sanitizeConfig", () => {
     expect(cfg.muteCouponsUntil).toBeUndefined();
   });
 
+  it("valida watches de produto no restore", () => {
+    const cfg = sanitizeConfig({
+      watchCheckHours: 6,
+      productWatches: [
+        { id: "DualSense", name: "DualSense", query: "dualsense", target: 250, sources: ["pelando", "zoom"], enabled: true },
+        { id: "bad id", name: "Ruim", query: "x", target: 10 },
+        { id: "sem-preco", name: "Ruim", query: "x", target: -1 },
+      ],
+    }, 1);
+    expect(cfg.watchCheckHours).toBe(6);
+    expect(cfg.productWatches).toEqual([
+      { id: "dualsense", name: "DualSense", query: "dualsense", target: 250, sources: ["pelando"], enabled: true },
+    ]);
+  });
+
   it("descarta regiao fora das faixas", () => {
     expect(sanitizeConfig({ region: { lat: 100, lon: 0 } }, 1).region).toBeUndefined();
     expect(sanitizeConfig({ region: { lat: -23, lon: -46 } }, 1).region).toEqual({

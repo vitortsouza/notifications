@@ -4,6 +4,7 @@ const tgSend = vi.fn(async (..._args: unknown[]) => true);
 const getPrice = vi.fn();
 const fetchWeather = vi.fn();
 const runDealAlerts = vi.fn(async (..._args: unknown[]) => undefined);
+const runWatches = vi.fn(async (..._args: unknown[]) => undefined);
 
 vi.mock("../src/telegram", () => ({
   tgSend: (...args: unknown[]) => tgSend(...args),
@@ -16,6 +17,9 @@ vi.mock("../src/weather", () => ({
 }));
 vi.mock("../src/deals", () => ({
   runDealAlerts: (...args: unknown[]) => runDealAlerts(...args),
+}));
+vi.mock("../src/watch", () => ({
+  runWatches: (...args: unknown[]) => runWatches(...args),
 }));
 
 import { runDaily, runHourly, runWeekly } from "../src/jobs";
@@ -66,6 +70,7 @@ beforeEach(() => {
   fetchWeather.mockReset();
   fetchWeather.mockResolvedValue(WET);
   runDealAlerts.mockClear();
+  runWatches.mockClear();
   vi.useFakeTimers();
 });
 
@@ -176,6 +181,7 @@ describe("runHourly - integracao de ofertas", () => {
     seed(kv, { quietEnabled: true, quietStart: 22, quietEnd: 7, freebiesEnabled: true });
     await runHourly(envOf(kv));
     expect(runDealAlerts).not.toHaveBeenCalled();
+    expect(runWatches).not.toHaveBeenCalled();
   });
 
   it("consulta ofertas fora do silencio", async () => {
@@ -184,6 +190,7 @@ describe("runHourly - integracao de ofertas", () => {
     seed(kv, { quietEnabled: true, quietStart: 22, quietEnd: 7, couponsEnabled: true });
     await runHourly(envOf(kv));
     expect(runDealAlerts).toHaveBeenCalledTimes(1);
+    expect(runWatches).toHaveBeenCalledTimes(1);
   });
 });
 

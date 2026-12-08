@@ -1,10 +1,11 @@
-import { loadConfig, saveConfig, sanitizeConfig, type Config } from "./config";
+import { loadConfig, saveConfig, sanitizeConfig, type Config, type ProductSource, type ProductWatch } from "./config";
 import { tgSend, tgSendKeyboard, tgEditMessage, tgAnswerCallback, type InlineKeyboard } from "./telegram";
 import { runHourly, runDaily, runWeekly, formatPrice, historyVariation, recordHistory } from "./jobs";
 import { loadState, saveState } from "./state";
 import { SUPPORTED_FIAT, SUPPORTED_CRYPTO, isSupportedPair, getPrice, normalizePair } from "./rates";
 import { fetchWeather } from "./weather";
 import { fetchPelandoDeals, formatDealMessage } from "./deals";
+import { fetchWatchDeals } from "./watch";
 import { daysUntil, parseDate, localDate } from "./subs";
 import type { Env, TelegramUpdate } from "./types";
 import { log, errorFields } from "./log";
@@ -54,7 +55,7 @@ function toggleText(cfg: Config): string {
   ].join("\n");
 }
 
-type MuteScope = "all" | "rates" | "weather" | "reminders" | "freebies" | "coupons";
+type MuteScope = "all" | "rates" | "weather" | "reminders" | "freebies" | "coupons" | "products";
 
 const MUTE_SCOPES: Record<string, MuteScope> = {
   all: "all",
@@ -69,6 +70,9 @@ const MUTE_SCOPES: Record<string, MuteScope> = {
   gratis: "freebies",
   coupons: "coupons",
   cupons: "coupons",
+  products: "products",
+  produtos: "products",
+  watch: "products",
 };
 
 function parseDurationMs(arg?: string): number | null {
@@ -80,6 +84,13 @@ function parseDurationMs(arg?: string): number | null {
   if (unit === "h") return n * 60 * 60 * 1000;
   if (unit === "d") return n * 24 * 60 * 60 * 1000;
   return n * 60 * 1000;
+}
+
+function parseWatchSources(raw?: string): ProductSource[] | null {
+  if (!raw) return ["pelando", "buscape"];
+  const parts = [...new Set(raw.toLowerCase().split(/[,\s]+/).filter(Boolean))];
+  if (!parts.length || parts.some((part) => part !== "pelando" && part !== "buscape")) return null;
+  return parts as ProductSource[];
 }
 
 /** Soma meses a uma data ISO (YYYY-MM-DD), ajustando o dia ao fim do mes. */
@@ -107,6 +118,7 @@ function muteTargets(cfg: Config, scope: MuteScope) {
   if (scope === "weather") return [cfg, "muteWeatherUntil"] as const;
   if (scope === "freebies") return [cfg, "muteFreebiesUntil"] as const;
   if (scope === "coupons") return [cfg, "muteCouponsUntil"] as const;
+  if (scope === "products") return [cfg, "muteProductsUntil"] as const;
   return [cfg, "muteRemindersUntil"] as const;
 }
 
@@ -238,7 +250,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         "/status - estado atual",
         "/toggles - botoes para pausar/alternar alertas",
         "/pause /resume",
-        "/mute [all|rates|weather|reminders|gratis|cupons] [duracao] /unmute [escopo] - silenciar (ex.: /mute 2h, /mute clima 30m)",
+        "/mute [all|rates|weather|reminders|gratis|cupons|produtos] [duracao] /unmute [escopo] - silenciar (ex.: /mute 2h, /mute clima 30m)",
         "/region <lat>,<lon> - regiao para clima",
         "/alert <PAR> up <v...> | down <v...> | clear | list",
         "  ex.: /alert USD/BRL up 6.00 | /alert list",
@@ -256,6 +268,9 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         "/gratis on|off|now - itens gratuitos do Pelando",
         "/cupons on|off|now - cupons do Pelando",
         "/cupons lojas <slug,...> | min <temperatura> - filtros de cupons",
+        "/watch add <id> <preco> [fontes] - alerta de produto (ex.: /watch add dualsense 250)",
+        "/watch list|remove|on|off <id> - gerencia watches",
+        "/watch test <id|termo> - menor preco atual sem salvar",
         "/quiet on [inicio] [fim] | off - horario de silencio (ex.: /quiet on 22 7)",
         "/cooldown <horas> - intervalo minimo entre alertas do mesmo par (padrao 6h).",
         "/export [csv] - exporta a configuracao (JSON) ou o historico (CSV)",
@@ -276,7 +291,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
       [
         "📊 Estado",
         `Pausado: ${simNao(cfg.paused)} | Mute: all ${fmtMute(cfg.mutedUntil)} | cambio ${fmtMute(cfg.muteRatesUntil)} | clima ${fmtMute(cfg.muteWeatherUntil)}`,
-        `Mute lembretes ${fmtMute(cfg.muteRemindersUntil)} | gratis ${fmtMute(cfg.muteFreebiesUntil)} | cupons ${fmtMute(cfg.muteCouponsUntil)}`,
+        `Mute lembretes ${fmtMute(cfg.muteRemindersUntil)} | gratis ${fmtMute(cfg.muteFreebiesUntil)} | cupons ${fmtMute(cfg.muteCouponsUntil)} | produtos ${fmtMute(cfg.muteProductsUntil)}`,
         `Fuso: ${cfg.timezone} | Dias uteis: ${simNao(cfg.weekdaysOnly)}`,
         `Silencio: ${cfg.quietEnabled ? cfg.quietStart + "h-" + cfg.quietEnd + "h" : "off"} | Cooldown: ${cfg.cooldownHours}h`,
         "",
@@ -296,6 +311,10 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
         `Gratis: ${simNao(cfg.freebiesEnabled)} | Cupons: ${simNao(cfg.couponsEnabled)} | Temp. minima: ${cfg.couponMinTemperature}`,
         `Lojas cupons: ${cfg.couponStores.join(", ") || "todas"}`,
         `Ultima checagem: ${fmtTimestamp(state.lastDealCheck)}${state.lastDealError ? ` | Erro: ${state.lastDealError}` : ""}`,
+        "",
+        "🛒 Produtos",
+        `Watches: ${cfg.productWatches.length} (ativos ${cfg.productWatches.filter((w) => w.enabled).length}) | Intervalo: ${cfg.watchCheckHours}h`,
+        `Fontes: Pelando/Buscape`,
       ].join("\n"),
     );
     return;
@@ -323,7 +342,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     }
     const ms = parseDurationMs(durationArg);
     if (ms === null) {
-      await reply("Duracao invalida. Use /mute [all|rates|weather|reminders|gratis|cupons] <30m|2h|1d>.");
+      await reply("Duracao invalida. Use /mute [all|rates|weather|reminders|gratis|cupons|produtos] <30m|2h|1d>.");
       return;
     }
     const [target, key] = muteTargets(cfg, scope);
@@ -347,6 +366,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     cfg.muteRemindersUntil = undefined;
     cfg.muteFreebiesUntil = undefined;
     cfg.muteCouponsUntil = undefined;
+    cfg.muteProductsUntil = undefined;
     await saveConfig(env.CONFIG, cfg);
     await reply("Notificacoes reativadas.");
     return;
@@ -739,6 +759,113 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
     await reply("Uso: /cupons on|off|now|lojas <slug,...>|min <temperatura>");
     return;
   }
+  if (cmd === "/watch") {
+    const toks = text.split(/\s+/);
+    const sub = toks[1]?.toLowerCase() ?? "list";
+    if (sub === "list") {
+      if (!cfg.productWatches.length) {
+        await reply("Nenhum monitor de produto. Use /watch add dualsense 250.");
+        return;
+      }
+      await reply(
+        cfg.productWatches.map((watch) =>
+          `${watch.id}: alvo ${formatPrice(watch.target)} | ${watch.sources.join(",")} | ${watch.enabled ? "on" : "off"} | termo: ${watch.query}`
+        ).join("\n"),
+      );
+      return;
+    }
+    if (sub === "add") {
+      const rawId = toks[2];
+      const target = Number(toks[3]);
+      if (!rawId || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/.test(rawId)) {
+        await reply("Id invalido. Use letras/numeros, '-' ou '_'. Ex.: /watch add dualsense 250");
+        return;
+      }
+      if (!Number.isFinite(target) || target <= 0 || target > 1e9) {
+        await reply("Preco-alvo invalido. Use um numero > 0 (ex.: /watch add dualsense 250).");
+        return;
+      }
+      const sources = parseWatchSources(toks[4]);
+      if (!sources) {
+        await reply("Fontes invalidas. Use pelando, buscape ou pelando,buscape.");
+        return;
+      }
+      const id = rawId.toLowerCase();
+      if (!cfg.productWatches.some((watch) => watch.id === id) && cfg.productWatches.length >= 10) {
+        await reply("Limite de 10 watches atingido. Remova um antes de adicionar outro.");
+        return;
+      }
+      const watch: ProductWatch = {
+        id,
+        name: rawId,
+        query: rawId.replace(/[-_]+/g, " "),
+        target,
+        sources,
+        enabled: true,
+      };
+      cfg.productWatches = cfg.productWatches.filter((item) => item.id !== id);
+      cfg.productWatches.push(watch);
+      await saveConfig(env.CONFIG, cfg);
+      await reply(
+        `Watch adicionado: ${id} <= ${formatPrice(target)} (${sources.join(", ")}). Checagem a cada ${cfg.watchCheckHours}h. Nao repete alerta por 7 dias.`,
+      );
+      return;
+    }
+    if (sub === "remove") {
+      const id = toks[2]?.toLowerCase();
+      if (!id) {
+        await reply("Uso: /watch remove <id>");
+        return;
+      }
+      const existing = cfg.productWatches.find((watch) => watch.id === id);
+      if (!existing) {
+        await reply(`Watch nao encontrado: ${id}`);
+        return;
+      }
+      cfg.productWatches = cfg.productWatches.filter((watch) => watch.id !== id);
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Watch removido: ${id}`);
+      return;
+    }
+    if (sub === "on" || sub === "off") {
+      const id = toks[2]?.toLowerCase();
+      const watch = cfg.productWatches.find((item) => item.id === id);
+      if (!watch) {
+        await reply(`Watch nao encontrado: ${id ?? "-"}`);
+        return;
+      }
+      watch.enabled = sub === "on";
+      await saveConfig(env.CONFIG, cfg);
+      await reply(`Watch ${watch.enabled ? "ativado" : "desativado"}: ${watch.id}`);
+      return;
+    }
+    if (sub === "test") {
+      const raw = toks.slice(2).join(" ").trim();
+      if (!raw) {
+        await reply("Uso: /watch test <id|termo>");
+        return;
+      }
+      const existing = cfg.productWatches.find((watch) => watch.id === raw.toLowerCase());
+      const query = existing?.query ?? raw;
+      const deals = await fetchWatchDeals(query, existing?.sources ?? ["pelando", "buscape"]);
+      if (!deals.length) {
+        await reply(`Nenhum preco encontrado para "${query}" nas fontes selecionadas.`);
+        return;
+      }
+      const best = deals.reduce((acc, deal) => (deal.price! < acc.price! ? deal : acc));
+      await reply(
+        [
+          `Menor preco encontrado para "${query}":`,
+          `${best.title}: ${formatPrice(best.price!)}${best.storeName ? ` (${best.storeName})` : ""}`,
+          `Fonte: ${best.source}`,
+          best.url,
+        ].join("\n"),
+      );
+      return;
+    }
+    await reply("Uso: /watch add <id> <preco> [pelando,buscape] | list | remove <id> | on|off <id> | test <id|termo>");
+    return;
+  }
   if (cmd === "/daily") {
     const toks = text.split(/\s+/);
     const arg = toks[1];
@@ -916,7 +1043,7 @@ async function handleUpdate(update: TelegramUpdate, env: Env): Promise<void> {
   await reply("Comando nao reconhecido. /help");
 }
 
-async function handleCallback(
+export async function handleCallback(
   cq: NonNullable<TelegramUpdate["callback_query"]>,
   env: Env,
 ): Promise<void> {
@@ -936,6 +1063,25 @@ async function handleCallback(
   if (data === "cb:cancel") {
     await tgAnswerCallback(token, cq.id, "Cancelado");
     await tgEditMessage(token, chatId, messageId, "Operacao cancelada.");
+    return;
+  }
+
+  if (data.startsWith("cb:keepwatch:")) {
+    await tgAnswerCallback(token, cq.id, "Alerta mantido");
+    return;
+  }
+
+  if (data.startsWith("confirm:watchremove:")) {
+    const id = data.slice("confirm:watchremove:".length).toLowerCase();
+    const watch = cfg.productWatches.find((item) => item.id === id);
+    if (!watch) {
+      await tgAnswerCallback(token, cq.id, "Alerta ja removido");
+      return;
+    }
+    cfg.productWatches = cfg.productWatches.filter((item) => item.id !== id);
+    await saveConfig(env.CONFIG, cfg);
+    await tgAnswerCallback(token, cq.id, "Alerta removido");
+    await tgEditMessage(token, chatId, messageId, `Alerta removido: ${watch.name}`);
     return;
   }
 

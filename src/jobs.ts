@@ -5,6 +5,7 @@ import { daysUntil, isWeekend, localHour, localDate } from "./subs";
 import { tgSend } from "./telegram";
 import { loadState, saveState } from "./state";
 import { runDealAlerts } from "./deals";
+import { runWatches } from "./watch";
 import type { Config } from "./config";
 import type { Env } from "./types";
 import { log, errorFields } from "./log";
@@ -198,6 +199,11 @@ export async function runHourly(env: Env): Promise<void> {
       await runDealAlerts(env, cfg, state);
     } catch (e) {
       log("error", "deal_alerts_failed", errorFields(e));
+    }
+    try {
+      await runWatches(env, cfg, state);
+    } catch (e) {
+      log("error", "watches_failed", errorFields(e));
     }
   }
 
